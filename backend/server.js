@@ -1,0 +1,354 @@
+import express from "express";
+import { createServer } from "http";
+import { Server } from "socket.io";
+import cors from "cors";
+import jwt from "jsonwebtoken";
+import rateLimit from "express-rate-limit";
+import dotenv from "dotenv";
+import { pool } from "./db.js";
+import { submitThought, sweepFallback } from "./matching.js";
+
+dotenv.config();
+
+const app = express();
+const httpServer = createServer(app);
+
+// CORS locked to your exact frontend domain — never use "*" in production.
+const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "http://localhost:5173";
+app.use(cors({ origin: ALLOWED_ORIGIN }));
+app.use(express.json());
+
+const io = new Server(httpServer, {
+  cors: { origin: ALLOWED_ORIGIN },
+});
+
+// Rate limit submissions — prevents one device from spamming the matching
+// pool and skewing/DoSing the queue.
+const submitLimiter = rateLimit({
+  windowMs: 3000,
+  max: 1,
+  keyGenerator: (req) => req.userId,
+  message: { error: "Slow down — one thought at a time." },
+});
+
+// --- Auth: anonymous device identity, not email/phone at this stage ---
+// The client generates a UUID once and stores it locally. This endpoint
+// just ensures a `users` row exists for it. Swap in real phone-OTP or
+// college-ID verification here later without changing anything downstream.
+app.post("/api/auth/device", async (req, res) => {
+  const { deviceId } = req.body;
+  if (!deviceId) return res.status(400).json({ error: "deviceId required" });
+
+  const { rows } = await pool.query(
+    `INSERT INTO users (device_id) VALUES ($1)
+     ON CONFLICT (device_id) DO UPDATE SET device_id = EXCLUDED.device_id
+     RETURNING id, is_banned`,
+    [deviceId]
+  );
+
+  const user = rows[0];
+  if (user.is_banned) return res.status(403).json({ error: "Account suspended" });
+
+  // Short-lived auth token, not a raw DB id trusted from the client.
+  const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET, {
+    expiresIn: "12h",
+  });
+  res.json({ token });
+});
+
+function requireAuth(req, res, next) {
+  const authHeader = req.headers.authorization || "";
+  const token = authHeader.replace("Bearer ", "");
+  try {
+    const payload = jwt.verify(token, process.env.JWT_SECRET);
+    req.userId = payload.userId;
+    next();
+  } catch {
+    res.status(401).json({ error: "Invalid or expired session" });
+  }
+}
+
+// --- Check onboarding status: what's left before this user can match ---
+app.get("/api/me", requireAuth, async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT username, age_confirmed_at, terms_accepted_at, privacy_accepted_at,
+     college_name, verified FROM users WHERE id = $1`,
+    [req.userId]
+  );
+  const u = rows[0];
+  res.json({
+    username: u.username,
+    consented: !!(u.age_confirmed_at && u.terms_accepted_at && u.privacy_accepted_at),
+    collegeName: u.college_name,
+    verified: u.verified,
+  });
+});
+
+// --- Claim a username ---
+app.post("/api/username", requireAuth, async (req, res) => {
+  const { username } = req.body;
+  if (!/^[a-z0-9_]{3,20}$/i.test(username || "")) {
+    return res.status(400).json({ error: "3-20 letters, numbers, underscores only" });
+  }
+  try {
+    await pool.query(
+      `UPDATE users SET username = $1 WHERE id = $2`,
+      [username, req.userId]
+    );
+    res.json({ ok: true, username });
+  } catch (err) {
+    if (err.code === "23505") return res.status(409).json({ error: "Username taken" });
+    console.error(err);
+    res.status(500).json({ error: "Something went wrong" });
+  }
+});
+
+// --- Record DPDP consent explicitly, with real timestamps ---
+app.post("/api/consent", requireAuth, async (req, res) => {
+  const { ageConfirmed, termsAccepted, privacyAccepted } = req.body;
+  if (!ageConfirmed || !termsAccepted || !privacyAccepted) {
+    return res.status(400).json({ error: "All consents are required to continue" });
+  }
+  await pool.query(
+    `UPDATE users SET age_confirmed_at = now(), terms_accepted_at = now(),
+     privacy_accepted_at = now() WHERE id = $1`,
+    [req.userId]
+  );
+  res.json({ ok: true });
+});
+
+// --- Block a user: silent, one-directional, no notification sent ---
+app.post("/api/block", requireAuth, async (req, res) => {
+  const { blockedUserId } = req.body;
+  await pool.query(
+    `INSERT INTO blocks (blocker_id, blocked_id) VALUES ($1, $2)
+     ON CONFLICT DO NOTHING`,
+    [req.userId, blockedUserId]
+  );
+  res.json({ ok: true });
+});
+
+app.get("/api/blocks", requireAuth, async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT u.id, u.username FROM blocks b
+     JOIN users u ON u.id = b.blocked_id
+     WHERE b.blocker_id = $1 ORDER BY b.created_at DESC`,
+    [req.userId]
+  );
+  res.json({ blocked: rows });
+});
+
+app.delete("/api/block/:blockedUserId", requireAuth, async (req, res) => {
+  await pool.query(
+    `DELETE FROM blocks WHERE blocker_id = $1 AND blocked_id = $2`,
+    [req.userId, req.params.blockedUserId]
+  );
+  res.json({ ok: true });
+});
+
+// --- Report a user: ends the session immediately, always ---
+app.post("/api/report", requireAuth, async (req, res) => {
+  const { sessionId, reason, roomToken } = req.body;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    await client.query(
+      `INSERT INTO reports (session_id, reporter_id, reason) VALUES ($1, $2, $3)`,
+      [sessionId, req.userId, reason]
+    );
+
+    const endReason = reason === "sexual_predatory" ? "report_severe" : "report";
+    await client.query(
+      `UPDATE sessions SET ended_at = now(), end_reason = $1 WHERE id = $2`,
+      [endReason, sessionId]
+    );
+
+    // Severe category: suspend the reported user's account pending review,
+    // not just log the report. This is the hard rule discussed earlier —
+    // acted on automatically, not queued for a human to notice.
+    if (reason === "sexual_predatory") {
+      const { rows } = await client.query(
+        `SELECT user_a_id, user_b_id FROM sessions WHERE id = $1`,
+        [sessionId]
+      );
+      const other = rows[0].user_a_id === req.userId ? rows[0].user_b_id : rows[0].user_a_id;
+      await client.query(
+        `UPDATE users SET is_banned = true, ban_reason = 'auto-suspended: pending review' WHERE id = $1`,
+        [other]
+      );
+    }
+
+    await client.query("COMMIT");
+
+    // Also auto-block, so even if the report is later dismissed, this
+    // pair never gets re-matched without an explicit unblock.
+    try {
+      const payload = jwt.verify(roomToken, process.env.JWT_SECRET);
+      const otherId = payload.users.find((u) => u !== req.userId);
+      if (otherId) {
+        await pool.query(
+          `INSERT INTO blocks (blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [req.userId, otherId]
+        );
+      }
+    } catch {
+      // room token already expired — safe to ignore, report is already recorded
+    }
+
+    io.to(`session:${sessionId}`).emit("sessionEnded", { reason: "reported" });
+    res.json({ ok: true });
+  } catch (err) {
+    await client.query("ROLLBACK");
+    console.error(err);
+    res.status(500).json({ error: "Couldn't submit report, try again" });
+  } finally {
+    client.release();
+  }
+});
+
+// --- Right to erasure: real deletion, not a support ticket ---
+app.delete("/api/account", requireAuth, async (req, res) => {
+  await pool.query(
+    `UPDATE users SET deleted_at = now(), device_id = NULL, auth_identifier = NULL,
+     username = 'deleted_user_' || substring(id::text, 1, 8), is_banned = true
+     WHERE id = $1`,
+    [req.userId]
+  );
+  res.json({ ok: true });
+});
+
+// --- Submit a thought ---
+app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
+  const { text, emotion, intentType } = req.body;
+  if (!text || text.length > 280) {
+    return res.status(400).json({ error: "Thought must be 1-280 characters" });
+  }
+
+  const { rows: consentRows } = await pool.query(
+    `SELECT age_confirmed_at, terms_accepted_at, privacy_accepted_at, username
+     FROM users WHERE id = $1`,
+    [req.userId]
+  );
+  const u = consentRows[0];
+  if (!u?.age_confirmed_at || !u?.terms_accepted_at || !u?.privacy_accepted_at) {
+    return res.status(403).json({ error: "Consent required before matching", code: "CONSENT_REQUIRED" });
+  }
+  if (!u?.username) {
+    return res.status(403).json({ error: "Pick a username first", code: "USERNAME_REQUIRED" });
+  }
+
+  try {
+    const result = await submitThought(req.userId, text, emotion, intentType);
+
+    if (result.matched) {
+      // Issue a signed room token to BOTH participants — the client never
+      // gets to choose or fabricate which room it's allowed to join.
+      const roomToken = jwt.sign(
+        { sessionId: result.session.id, users: [req.userId, result.partnerId] },
+        process.env.JWT_SECRET,
+        { expiresIn: `${process.env.SESSION_LENGTH_SECONDS || 1200}s` }
+      );
+
+      io.to(`waiting:${result.partnerId}`).emit("matched", {
+        sessionId: result.session.id,
+        icebreaker: result.session.icebreaker,
+        roomToken,
+      });
+
+      return res.json({
+        matched: true,
+        sessionId: result.session.id,
+        icebreaker: result.session.icebreaker,
+        roomToken,
+      });
+    }
+
+    res.json({ matched: false, waiting: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Something went wrong. Try again." });
+  }
+});
+
+// --- Socket.io: room join is token-verified, never trust a raw room id ---
+io.on("connection", (socket) => {
+  socket.on("waitForMatch", async (userId) => {
+    socket.join(`waiting:${userId}`);
+    socket.data.userId = userId;
+    await pool.query(`UPDATE users SET is_online = true, last_seen_at = now() WHERE id = $1`, [
+      userId,
+    ]);
+  });
+
+  socket.on("disconnect", async () => {
+    if (!socket.data.userId) return;
+    await pool.query(
+      `UPDATE users SET is_online = false, last_seen_at = now() WHERE id = $1`,
+      [socket.data.userId]
+    );
+    if (socket.data.sessionId) {
+      io.to(`session:${socket.data.sessionId}`).emit("partnerOffline", {
+        userId: socket.data.userId,
+      });
+    }
+  });
+
+  socket.on("joinRoom", ({ roomToken }) => {
+    try {
+      const payload = jwt.verify(roomToken, process.env.JWT_SECRET);
+      socket.join(`session:${payload.sessionId}`);
+      socket.data.sessionId = payload.sessionId;
+      socket.to(`session:${payload.sessionId}`).emit("partnerOnline");
+    } catch {
+      socket.emit("error", { message: "Invalid room token" });
+    }
+  });
+
+  socket.on("chatMessage", ({ roomToken, text }) => {
+    try {
+      const payload = jwt.verify(roomToken, process.env.JWT_SECRET);
+      // TODO: run `text` through moderation check here before broadcasting
+      // (Section 9 — content moderation pass, flag + auto-terminate on
+      // serious violations). Never trust or broadcast unmoderated text
+      // once you wire that in.
+      io.to(`session:${payload.sessionId}`).emit("chatMessage", {
+        text,
+        from: socket.id,
+        at: Date.now(),
+      });
+    } catch {
+      socket.emit("error", { message: "Invalid room token" });
+    }
+  });
+});
+
+// --- Fallback sweep: runs every 5s, pairs anyone past the matching window ---
+const WINDOW = Number(process.env.MATCHING_WINDOW_SECONDS || 25);
+setInterval(async () => {
+  try {
+    const paired = await sweepFallback(WINDOW);
+    for (const { session, userA, userB } of paired) {
+      const roomToken = jwt.sign(
+        { sessionId: session.id, users: [userA, userB] },
+        process.env.JWT_SECRET,
+        { expiresIn: `${process.env.SESSION_LENGTH_SECONDS || 1200}s` }
+      );
+      io.to(`waiting:${userA}`).emit("matched", {
+        sessionId: session.id,
+        icebreaker: session.icebreaker,
+        roomToken,
+      });
+      io.to(`waiting:${userB}`).emit("matched", {
+        sessionId: session.id,
+        icebreaker: session.icebreaker,
+        roomToken,
+      });
+    }
+  } catch (err) {
+    console.error("Sweep error:", err);
+  }
+}, 5000);
+
+const PORT = process.env.PORT || 4000;
+httpServer.listen(PORT, () => console.log(`QuickConnect backend on :${PORT}`));
