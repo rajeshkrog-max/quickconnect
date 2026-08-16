@@ -1,7 +1,7 @@
 import { io } from "https://esm.sh/socket.io-client@4.7.5";
 
 // CHANGE THIS to your deployed Railway backend URL before shipping.
-const API_BASE = "http://localhost:4000";
+const API_BASE = "https://quickconnect-production-ed61.up.railway.app";
 
 const app = document.getElementById("app");
 let socket;
