@@ -23,8 +23,9 @@ function topicScore(keywordsA, keywordsB) {
   const setA = new Set(keywordsA);
   const setB = new Set(keywordsB);
   const intersection = [...setA].filter((w) => setB.has(w)).length;
+  if (intersection < 2) return 0;
   const union = new Set([...setA, ...setB]).size;
-  return union === 0 ? 0 : intersection / union;
+  return intersection / union;
 }
 
 const EMOTION_MATRIX = {

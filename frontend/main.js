@@ -272,14 +272,73 @@ async function submitThought(text) {
   // the fallback sweep or another user's submission) will move us forward.
 }
 
+let waitingPollInterval;
+let waitingTimeoutId;
+
 function renderWaitingScreen() {
   app.innerHTML = `
     <div class="screen center-column">
       <div class="spinner"></div>
       <div style="font-weight:500">Looking for your match</div>
       <div class="waiting-sub">Hang tight — this usually takes a few seconds</div>
+      <div id="cancelWaitBtn" class="cancel-link">Stop searching</div>
     </div>
   `;
+
+  document.getElementById("cancelWaitBtn").addEventListener("click", cancelWaiting);
+
+  // Safety net: if the live socket "matched" event gets missed (common
+  // on mobile — screen lock, backgrounded tab, network switch), poll
+  // every few seconds so the user isn't stuck even if the push fails.
+  waitingPollInterval = setInterval(async () => {
+    const res = await fetch(`${API_BASE}/api/current-session`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+    const data = await res.json();
+    if (data.matched) {
+      clearWaitingTimers();
+      enterRoom(data.roomToken, data.icebreaker, data.sessionId);
+    }
+  }, 4000);
+
+  // If nothing happens within 35 seconds, stop assuming silently —
+  // tell the person plainly and give them a real next step.
+  waitingTimeoutId = setTimeout(() => {
+    renderNoMatchScreen();
+  }, 35000);
+}
+
+function clearWaitingTimers() {
+  if (waitingPollInterval) clearInterval(waitingPollInterval);
+  if (waitingTimeoutId) clearTimeout(waitingTimeoutId);
+}
+
+async function cancelWaiting() {
+  clearWaitingTimers();
+  await fetch(`${API_BASE}/api/cancel-wait`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
+  renderInputScreen();
+}
+
+function renderNoMatchScreen() {
+  clearWaitingTimers();
+  app.innerHTML = `
+    <div class="screen center-column">
+      <div style="font-size:32px">😅</div>
+      <div style="font-weight:500;font-size:16px">Uh oh — no match yet</div>
+      <div class="waiting-sub">Not many people thinking the same thing right now. Try again, or try a different thought.</div>
+      <button class="btn-primary" id="retryBtn" style="margin-top:16px;width:auto;padding:12px 28px">Try again</button>
+    </div>
+  `;
+  document.getElementById("retryBtn").addEventListener("click", async () => {
+    await fetch(`${API_BASE}/api/cancel-wait`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+    renderInputScreen();
+  });
 }
 
 function enterRoom(roomToken, icebreaker, sessionId) {

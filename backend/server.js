@@ -218,6 +218,36 @@ app.delete("/api/account", requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
+// --- Fallback: check if a match already happened even if the socket
+// event was missed (mobile networks drop sockets silently) ---
+app.get("/api/current-session", requireAuth, async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT * FROM sessions
+     WHERE (user_a_id = $1 OR user_b_id = $1) AND ended_at IS NULL
+     ORDER BY started_at DESC LIMIT 1`,
+    [req.userId]
+  );
+  if (rows.length === 0) return res.json({ matched: false });
+
+  const session = rows[0];
+  const roomToken = jwt.sign(
+    { sessionId: session.id, users: [session.user_a_id, session.user_b_id] },
+    process.env.JWT_SECRET,
+    { expiresIn: `${process.env.SESSION_LENGTH_SECONDS || 1200}s` }
+  );
+  res.json({ matched: true, sessionId: session.id, icebreaker: session.icebreaker, roomToken });
+});
+
+// --- Cancel a pending wait — user gave up, remove them from the pool
+// so a late match doesn't surprise-connect them after they've left ---
+app.post("/api/cancel-wait", requireAuth, async (req, res) => {
+  await pool.query(
+    `DELETE FROM waiting_pool WHERE user_id = $1 AND matched = false`,
+    [req.userId]
+  );
+  res.json({ ok: true });
+});
+
 // --- Submit a thought ---
 app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
   const { text, emotion, intentType } = req.body;
