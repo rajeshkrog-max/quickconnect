@@ -146,6 +146,17 @@ app.delete("/api/block/:blockedUserId", requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
+// --- End a chat cleanly — no report, no block, just leave ---
+app.post("/api/end-session", requireAuth, async (req, res) => {
+  const { sessionId } = req.body;
+  await pool.query(
+    `UPDATE sessions SET ended_at = now(), end_reason = 'left' WHERE id = $1`,
+    [sessionId]
+  );
+  io.to(`session:${sessionId}`).emit("sessionEnded", { reason: "left" });
+  res.json({ ok: true });
+});
+
 // --- Report a user: ends the session immediately, always ---
 app.post("/api/report", requireAuth, async (req, res) => {
   const { sessionId, reason, roomToken } = req.body;

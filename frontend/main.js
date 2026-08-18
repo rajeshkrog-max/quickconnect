@@ -357,7 +357,10 @@ function enterRoom(roomToken, icebreaker, sessionId) {
         <input id="msgInput" placeholder="Type a message" maxlength="500" />
         <span class="timer" id="timer">20:00 left</span>
       </div>
-      <div class="report-link" id="reportBtn">Report this conversation</div>
+      <div class="chat-actions">
+        <span id="endChatBtn" class="end-chat-link">End chat</span>
+        <span id="reportBtn" class="report-link">Report this conversation</span>
+      </div>
     </div>
   `;
 
@@ -383,6 +386,15 @@ function enterRoom(roomToken, icebreaker, sessionId) {
       }),
     });
     alert("Reported. This conversation will end and our team will review it.");
+    renderInputScreen();
+  });
+
+  document.getElementById("endChatBtn").addEventListener("click", async () => {
+    await fetch(`${API_BASE}/api/end-session`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+      body: JSON.stringify({ sessionId: currentSessionId }),
+    });
     renderInputScreen();
   });
 

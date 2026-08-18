@@ -183,6 +183,18 @@ html, body {
   cursor: pointer;
 }
 
+.chat-actions {
+  display: flex;
+  justify-content: center;
+  gap: 20px;
+  margin-top: 8px;
+}
+.end-chat-link {
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
 .consent-row {
   display: flex;
   align-items: center;

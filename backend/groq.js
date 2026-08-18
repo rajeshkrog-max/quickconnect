@@ -1,17 +1,19 @@
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 
-/**
- * Generates a short, fun icebreaker caption from both people's raw
- * thoughts. Falls back to a plain static line if the API call fails
- * or times out — a match should never be blocked by this being slow.
- */
+console.log("[GROQ INIT] Key present:", !!GROQ_API_KEY, "| Length:", GROQ_API_KEY?.length || 0);
+
 export async function generateIcebreaker(textA, textB) {
-  if (!GROQ_API_KEY) return `You're both thinking about something similar`;
+  console.log("[GROQ CALL] Starting icebreaker generation");
+
+  if (!GROQ_API_KEY) {
+    console.log("[GROQ CALL] No API key found, using fallback immediately");
+    return `You're both thinking about something similar`;
+  }
 
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3000); // never block a match for more than 3s
+    const timeout = setTimeout(() => controller.abort(), 3000);
 
     const res = await fetch(GROQ_URL, {
       method: "POST",
@@ -39,11 +41,14 @@ export async function generateIcebreaker(textA, textB) {
     });
     clearTimeout(timeout);
 
+    console.log("[GROQ CALL] Response status:", res.status);
     const data = await res.json();
+    console.log("[GROQ CALL] Raw response:", JSON.stringify(data));
+
     const caption = data.choices?.[0]?.message?.content?.trim();
     return caption || `You're both thinking about something similar`;
   } catch (err) {
-    console.error("Groq icebreaker generation failed, using fallback:", err.message);
+    console.log("[GROQ CALL] EXCEPTION:", err.message);
     return `You're both thinking about something similar`;
   }
 }
