@@ -6,7 +6,7 @@ import jwt from "jsonwebtoken";
 import rateLimit from "express-rate-limit";
 import dotenv from "dotenv";
 import { pool } from "./db.js";
-import { submitThought, sweepFallback } from "./matching.js";
+import { submitThought, sweepFallback, getClusterCounts, claimCluster } from "./matching.js";
 
 dotenv.config();
 
@@ -155,6 +155,47 @@ app.post("/api/end-session", requireAuth, async (req, res) => {
   );
   io.to(`session:${sessionId}`).emit("sessionEnded", { reason: "left" });
   res.json({ ok: true });
+});
+
+// --- Live cluster counts, aggregated only — never individual messages ---
+app.get("/api/clusters", requireAuth, async (req, res) => {
+  const clusters = await getClusterCounts();
+  res.json({ clusters });
+});
+
+// --- Tap a chip: attempt an atomic claim within that cluster ---
+app.post("/api/claim-cluster", requireAuth, async (req, res) => {
+  const { emotion } = req.body;
+  if (!emotion) return res.status(400).json({ error: "emotion required" });
+
+  try {
+    const result = await claimCluster(req.userId, emotion);
+    if (!result.matched) {
+      return res.json({ matched: false, reason: result.reason });
+    }
+
+    const roomToken = jwt.sign(
+      { sessionId: result.session.id, users: [req.userId, result.partnerId] },
+      process.env.JWT_SECRET,
+      { expiresIn: `${process.env.SESSION_LENGTH_SECONDS || 1200}s` }
+    );
+
+    io.to(`waiting:${result.partnerId}`).emit("matched", {
+      sessionId: result.session.id,
+      icebreaker: result.session.icebreaker,
+      roomToken,
+    });
+
+    res.json({
+      matched: true,
+      sessionId: result.session.id,
+      icebreaker: result.session.icebreaker,
+      roomToken,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Something went wrong" });
+  }
 });
 
 // --- Report a user: ends the session immediately, always ---

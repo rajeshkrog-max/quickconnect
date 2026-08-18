@@ -322,13 +322,14 @@ async function cancelWaiting() {
   renderInputScreen();
 }
 
-function renderNoMatchScreen() {
+async function renderNoMatchScreen() {
   clearWaitingTimers();
   app.innerHTML = `
     <div class="screen center-column">
       <div style="font-size:32px">😅</div>
       <div style="font-weight:500;font-size:16px">Uh oh — no match yet</div>
-      <div class="waiting-sub">Not many people thinking the same thing right now. Try again, or try a different thought.</div>
+      <div class="waiting-sub">Not many people thinking the same thing right now.</div>
+      <div id="clusterChips" class="cluster-chips"></div>
       <button class="btn-primary" id="retryBtn" style="margin-top:16px;width:auto;padding:12px 28px">Try again</button>
     </div>
   `;
@@ -339,6 +340,51 @@ function renderNoMatchScreen() {
     });
     renderInputScreen();
   });
+  loadClusters();
+}
+
+async function loadClusters() {
+  const container = document.getElementById("clusterChips");
+  if (!container) return;
+  const res = await fetch(`${API_BASE}/api/clusters`, {
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
+  const data = await res.json();
+
+  if (!data.clusters || data.clusters.length === 0) {
+    container.innerHTML = `<div class="waiting-sub">No one else waiting right now</div>`;
+    return;
+  }
+
+  container.innerHTML = "";
+  data.clusters.forEach((c) => {
+    const chip = document.createElement("div");
+    chip.className = "cluster-chip";
+    const words = c.topWords.length ? c.topWords.join(", ") : "";
+    chip.innerHTML = `
+      <span class="chip-title">${escapeHtml(c.emotion)} (${c.count})</span>
+      <span class="chip-sub">${escapeHtml(words)}</span>
+    `;
+    chip.addEventListener("click", () => tapCluster(c.emotion));
+    container.appendChild(chip);
+  });
+}
+
+async function tapCluster(emotion) {
+  const res = await fetch(`${API_BASE}/api/claim-cluster`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+    body: JSON.stringify({ emotion }),
+  });
+  const data = await res.json();
+
+  if (data.matched) {
+    enterRoom(data.roomToken, data.icebreaker, data.sessionId);
+  } else {
+    // Someone else claimed it first, or it's stale — refresh the live
+    // list instead of showing an error.
+    loadClusters();
+  }
 }
 
 function enterRoom(roomToken, icebreaker, sessionId) {

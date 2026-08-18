@@ -175,3 +175,98 @@ export async function sweepFallback(windowSeconds) {
     client.release();
   }
 }
+
+/**
+ * Live counts per emotion cluster, with top shared keywords —
+ * aggregated only, never individual raw messages. Clusters with
+ * fewer than 2 people waiting are hidden entirely, since a chip
+ * with only 1 person isn't a real "vibe check," it's just guessing.
+ */
+export async function getClusterCounts() {
+  const { rows: counts } = await pool.query(
+    `SELECT emotion, COUNT(*) as count FROM waiting_pool WHERE matched = false GROUP BY emotion`
+  );
+
+  const { rows: wordRows } = await pool.query(
+    `SELECT emotion, keyword, COUNT(*) as freq FROM (
+       SELECT emotion, unnest(keywords) as keyword FROM waiting_pool WHERE matched = false
+     ) t GROUP BY emotion, keyword ORDER BY emotion, freq DESC`
+  );
+
+  const topWordsByEmotion = {};
+  for (const row of wordRows) {
+    topWordsByEmotion[row.emotion] = topWordsByEmotion[row.emotion] || [];
+    if (topWordsByEmotion[row.emotion].length < 3) {
+      topWordsByEmotion[row.emotion].push(row.keyword);
+    }
+  }
+
+  return counts
+    .filter((c) => Number(c.count) >= 2)
+    .map((c) => ({
+      emotion: c.emotion,
+      count: Number(c.count),
+      topWords: topWordsByEmotion[c.emotion] || [],
+    }));
+}
+
+/**
+ * Atomic cluster claim — same FOR UPDATE SKIP LOCKED safety pattern
+ * as the main matching engine. Picks the longest-waiting person in
+ * the chosen cluster, never a specific individual the tapper chose.
+ */
+export async function claimCluster(userId, targetEmotion) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    const { rows: selfRows } = await client.query(
+      `SELECT * FROM waiting_pool WHERE user_id = $1 AND matched = false FOR UPDATE`,
+      [userId]
+    );
+    if (selfRows.length === 0) {
+      await client.query("ROLLBACK");
+      return { matched: false, reason: "expired" };
+    }
+    const self = selfRows[0];
+
+    const { rows: candidates } = await client.query(
+      `SELECT * FROM waiting_pool
+       WHERE matched = false AND user_id != $1 AND emotion = $2
+       AND NOT EXISTS (
+         SELECT 1 FROM blocks
+         WHERE (blocker_id = $1 AND blocked_id = waiting_pool.user_id)
+            OR (blocker_id = waiting_pool.user_id AND blocked_id = $1)
+       )
+       ORDER BY created_at ASC
+       FOR UPDATE SKIP LOCKED LIMIT 1`,
+      [userId, targetEmotion]
+    );
+
+    if (candidates.length === 0) {
+      await client.query("ROLLBACK");
+      return { matched: false, reason: "none_available" };
+    }
+
+    const partner = candidates[0];
+    await client.query(`UPDATE waiting_pool SET matched = true WHERE id IN ($1, $2)`, [
+      self.id,
+      partner.id,
+    ]);
+
+    const icebreaker = await generateIcebreaker(self.raw_text, partner.raw_text);
+    const { rows: sessionRows } = await client.query(
+      `INSERT INTO sessions (user_a_id, user_b_id, match_type, icebreaker)
+       VALUES ($1, $2, 'cluster', $3) RETURNING *`,
+      [userId, partner.user_id, icebreaker]
+    );
+
+    await client.query("COMMIT");
+    return { matched: true, session: sessionRows[0], partnerId: partner.user_id };
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
