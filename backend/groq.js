@@ -24,6 +24,7 @@ export async function generateIcebreaker(textA, textB) {
       signal: controller.signal,
       body: JSON.stringify({
         model: "openai/gpt-oss-20b",
+        reasoning_effort: "low",
         messages: [
           {
             role: "system",
@@ -35,7 +36,7 @@ export async function generateIcebreaker(textA, textB) {
             content: `Person A thought: "${textA}"\nPerson B thought: "${textB}"`,
           },
         ],
-        max_tokens: 150,
+        max_tokens: 300,
         temperature: 0.8,
       }),
     });
