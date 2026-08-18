@@ -28,14 +28,14 @@ export async function generateIcebreaker(textA, textB) {
           {
             role: "system",
             content:
-              "You write a single short, warm, fun caption (under 12 words) that highlights what two strangers' thoughts have in common, for a chat app. No quotes, no emojis, just plain text.",
+              "You write a single short, warm, fun caption (under 12 words) that highlights what two strangers' thoughts have in common, for a chat app. No quotes, no emojis, just plain text. Respond with ONLY the caption, nothing else — no explanation, no reasoning shown.",
           },
           {
             role: "user",
             content: `Person A thought: "${textA}"\nPerson B thought: "${textB}"`,
           },
         ],
-        max_tokens: 30,
+        max_tokens: 150,
         temperature: 0.8,
       }),
     });
