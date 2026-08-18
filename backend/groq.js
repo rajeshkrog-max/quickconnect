@@ -24,18 +24,19 @@ export async function generateIcebreaker(textA, textB) {
       signal: controller.signal,
       body: JSON.stringify({
         model: "openai/gpt-oss-20b",
+        reasoning_effort: "low",
         messages: [
           {
             role: "system",
             content:
-              "You write a single short, warm, fun caption (under 12 words) that highlights what two strangers' thoughts have in common, for a chat app. No quotes, no emojis, just plain text.",
+              "You write a single short, warm, fun caption (under 12 words) that highlights what two strangers' thoughts have in common, for a chat app. No quotes, no emojis, just plain text. Respond with ONLY the caption, nothing else — no explanation, no reasoning shown.",
           },
           {
             role: "user",
             content: `Person A thought: "${textA}"\nPerson B thought: "${textB}"`,
           },
         ],
-        max_tokens: 30,
+        max_tokens: 300,
         temperature: 0.8,
       }),
     });

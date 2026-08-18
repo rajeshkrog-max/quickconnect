@@ -61,7 +61,7 @@ function renderConsentScreen() {
   `;
 
   const boxes = ["ageCheck", "termsCheck", "privacyCheck"].map((id) =>
-    document.getElementById(id)
+    document.getElementById(id),
   );
   const btn = document.getElementById("consentBtn");
 
@@ -74,13 +74,21 @@ function renderConsentScreen() {
     btn.disabled = true;
     const res = await fetch(`${API_BASE}/api/consent`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
-      body: JSON.stringify({ ageConfirmed: true, termsAccepted: true, privacyAccepted: true }),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify({
+        ageConfirmed: true,
+        termsAccepted: true,
+        privacyAccepted: true,
+      }),
     });
     if (res.ok) {
       renderUsernameScreen();
     } else {
-      document.getElementById("consentError").textContent = "Something went wrong, try again.";
+      document.getElementById("consentError").textContent =
+        "Something went wrong, try again.";
       document.getElementById("consentError").style.display = "block";
       btn.disabled = false;
     }
@@ -108,18 +116,22 @@ function renderUsernameScreen() {
   input.addEventListener("input", () => {
     const valid = /^[a-z0-9_]{3,20}$/i.test(input.value);
     btn.disabled = !valid;
-    status.textContent = input.value.length === 0
-      ? ""
-      : valid
-      ? "Looks good"
-      : "3-20 letters, numbers, underscores only";
+    status.textContent =
+      input.value.length === 0
+        ? ""
+        : valid
+          ? "Looks good"
+          : "3-20 letters, numbers, underscores only";
   });
 
   btn.addEventListener("click", async () => {
     btn.disabled = true;
     const res = await fetch(`${API_BASE}/api/username`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`,
+      },
       body: JSON.stringify({ username: input.value }),
     });
     const data = await res.json();
@@ -151,7 +163,9 @@ async function renderSettings() {
     </div>
   `;
 
-  document.getElementById("backIcon").addEventListener("click", renderInputScreen);
+  document
+    .getElementById("backIcon")
+    .addEventListener("click", renderInputScreen);
 
   document.getElementById("logoutRow").addEventListener("click", () => {
     localStorage.removeItem("qc_device_id");
@@ -159,7 +173,8 @@ async function renderSettings() {
   });
 
   document.getElementById("deleteRow").addEventListener("click", async () => {
-    if (!confirm("This permanently deletes your account. Are you sure?")) return;
+    if (!confirm("This permanently deletes your account. Are you sure?"))
+      return;
     await fetch(`${API_BASE}/api/account`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${authToken}` },
@@ -233,7 +248,9 @@ function renderInputScreen() {
     await submitThought(text);
   });
 
-  document.getElementById("settingsIcon").addEventListener("click", renderSettings);
+  document
+    .getElementById("settingsIcon")
+    .addEventListener("click", renderSettings);
 }
 
 // Placeholder emotion/intent classification — replace with the clarification
@@ -241,9 +258,13 @@ function renderInputScreen() {
 // end to end; upgrade this function without touching anything else.
 function classify(text) {
   const t = text.toLowerCase();
-  let emotion = "curiosity", intent = "want";
+  let emotion = "curiosity",
+    intent = "want";
   if (/craving|hungry|want.*now/.test(t)) emotion = "craving";
-  if (/remember|used to|childhood|nostalgia/.test(t)) { emotion = "nostalgia"; intent = "reflection"; }
+  if (/remember|used to|childhood|nostalgia/.test(t)) {
+    emotion = "nostalgia";
+    intent = "reflection";
+  }
   if (/bored|nothing to do/.test(t)) emotion = "boredom";
   if (/\?$/.test(text)) intent = "question";
   return { emotion, intent };
@@ -285,7 +306,9 @@ function renderWaitingScreen() {
     </div>
   `;
 
-  document.getElementById("cancelWaitBtn").addEventListener("click", cancelWaiting);
+  document
+    .getElementById("cancelWaitBtn")
+    .addEventListener("click", cancelWaiting);
 
   // Safety net: if the live socket "matched" event gets missed (common
   // on mobile — screen lock, backgrounded tab, network switch), poll
@@ -438,7 +461,10 @@ function enterRoom(roomToken, icebreaker, sessionId) {
   document.getElementById("endChatBtn").addEventListener("click", async () => {
     await fetch(`${API_BASE}/api/end-session`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`,
+      },
       body: JSON.stringify({ sessionId: currentSessionId }),
     });
     renderInputScreen();
@@ -457,6 +483,14 @@ function startTimer() {
     timerEl.textContent = `${mins}:${String(secs).padStart(2, "0")} left`;
     if (remaining <= 0) {
       clearInterval(interval);
+      fetch(`${API_BASE}/api/end-session`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ sessionId: currentSessionId }),
+      });
       renderInputScreen();
     }
   };

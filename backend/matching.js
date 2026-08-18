@@ -4,8 +4,22 @@ import { generateIcebreaker } from "./groq.js";
 const THRESHOLD = Number(process.env.MATCH_THRESHOLD || 0.7);
 
 const STOPWORDS = new Set([
-  "i","am","is","are","a","an","the","to","for","about","or",
-  "someone","something","want","talk","looking",
+  "i",
+  "am",
+  "is",
+  "are",
+  "a",
+  "an",
+  "the",
+  "to",
+  "for",
+  "about",
+  "or",
+  "someone",
+  "something",
+  "want",
+  "talk",
+  "looking",
 ]);
 
 export function extractKeywords(text) {
@@ -44,7 +58,12 @@ function score(candidate, incoming) {
   const t = topicScore(candidate.keywords, incoming.keywords);
   const e = emotionScore(candidate.emotion, incoming.emotion);
   const i = candidate.intent_type === incoming.intent_type ? 1 : 0;
-  return { total: 0.5 * t + 0.3 * e + 0.2 * i, topic: t, emotion: e, intent: i };
+  return {
+    total: 0.5 * t + 0.3 * e + 0.2 * i,
+    topic: t,
+    emotion: e,
+    intent: i,
+  };
 }
 
 /**
@@ -75,38 +94,47 @@ export async function submitThought(userId, rawText, emotion, intentType) {
        )
        ORDER BY wp.created_at ASC
        FOR UPDATE SKIP LOCKED`,
-      [userId]
+      [userId],
     );
 
     let best = null;
     for (const c of candidates) {
       const s = score(c, { keywords, emotion, intent_type: intentType });
-      if (!best || s.total > best.score.total) best = { candidate: c, score: s };
+      if (!best || s.total > best.score.total)
+        best = { candidate: c, score: s };
     }
 
     if (best && best.score.total >= THRESHOLD) {
-      await client.query(`UPDATE waiting_pool SET matched = true WHERE id = $1`, [
-        best.candidate.id,
-      ]);
+      await client.query(
+        `UPDATE waiting_pool SET matched = true WHERE id = $1`,
+        [best.candidate.id],
+      );
 
-      const icebreaker = await generateIcebreaker(rawText, best.candidate.raw_text);
+      const icebreaker = await generateIcebreaker(
+        rawText,
+        best.candidate.raw_text,
+      );
 
       const { rows: sessionRows } = await client.query(
         `INSERT INTO sessions (user_a_id, user_b_id, match_type, match_score, icebreaker)
          VALUES ($1, $2, 'tight', $3, $4)
          RETURNING *`,
-        [userId, best.candidate.user_id, best.score.total, icebreaker]
+        [userId, best.candidate.user_id, best.score.total, icebreaker],
       );
 
       await client.query("COMMIT");
-      return { matched: true, session: sessionRows[0], partnerId: best.candidate.user_id };
+      return {
+        matched: true,
+        session: sessionRows[0],
+        partnerId: best.candidate.user_id,
+      };
     }
 
     // No match — join the pool ourselves for the next arrival to find.
     await client.query(
       `INSERT INTO waiting_pool (user_id, raw_text, keywords, emotion, intent_type)
        VALUES ($1, $2, $3, $4, $5)`,
-      [userId, rawText, keywords, emotion, intentType]
+      [userId, rawText, keywords, emotion, intentType],
     );
     await client.query("COMMIT");
     return { matched: false };
@@ -129,7 +157,15 @@ export async function sweepFallback(windowSeconds) {
     // closed mid-wait, crashed tab, etc.) so it can never ghost-match
     // a real user much later.
     await client.query(
-      `DELETE FROM waiting_pool WHERE matched = false AND created_at < now() - interval '2 minutes'`
+      `DELETE FROM waiting_pool WHERE matched = false AND created_at < now() - interval '2 minutes'`,
+    );
+
+    // Auto-close any session whose timer has expired but was never
+    // explicitly ended (e.g. tab closed, app backgrounded) — prevents
+    // stale sessions from being handed back out by /api/current-session.
+    await client.query(
+      `UPDATE sessions SET ended_at = now(), end_reason = 'timeout'
+       WHERE ended_at IS NULL AND started_at < now() - interval '20 minutes'`,
     );
 
     await client.query("BEGIN");
@@ -137,7 +173,7 @@ export async function sweepFallback(windowSeconds) {
       `SELECT * FROM waiting_pool
        WHERE matched = false AND created_at < now() - ($1 || ' seconds')::interval
        FOR UPDATE SKIP LOCKED`,
-      [windowSeconds]
+      [windowSeconds],
     );
 
     const byEmotion = {};
@@ -152,15 +188,15 @@ export async function sweepFallback(windowSeconds) {
       while (group.length >= 2) {
         const a = group.pop();
         const b = group.pop();
-        await client.query(`UPDATE waiting_pool SET matched = true WHERE id IN ($1, $2)`, [
-          a.id,
-          b.id,
-        ]);
+        await client.query(
+          `UPDATE waiting_pool SET matched = true WHERE id IN ($1, $2)`,
+          [a.id, b.id],
+        );
         const icebreaker = await generateIcebreaker(a.raw_text, b.raw_text);
         const { rows } = await client.query(
           `INSERT INTO sessions (user_a_id, user_b_id, match_type, icebreaker)
            VALUES ($1, $2, 'cluster', $3) RETURNING *`,
-          [a.user_id, b.user_id, icebreaker]
+          [a.user_id, b.user_id, icebreaker],
         );
         results.push({ session: rows[0], userA: a.user_id, userB: b.user_id });
       }
