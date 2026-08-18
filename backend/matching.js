@@ -1,4 +1,5 @@
 import { pool } from "./db.js";
+import { generateIcebreaker } from "./groq.js";
 
 const THRESHOLD = Number(process.env.MATCH_THRESHOLD || 0.7);
 
@@ -88,11 +89,13 @@ export async function submitThought(userId, rawText, emotion, intentType) {
         best.candidate.id,
       ]);
 
+      const icebreaker = await generateIcebreaker(rawText, best.candidate.raw_text);
+
       const { rows: sessionRows } = await client.query(
         `INSERT INTO sessions (user_a_id, user_b_id, match_type, match_score, icebreaker)
          VALUES ($1, $2, 'tight', $3, $4)
          RETURNING *`,
-        [userId, best.candidate.user_id, best.score.total, rawText]
+        [userId, best.candidate.user_id, best.score.total, icebreaker]
       );
 
       await client.query("COMMIT");
@@ -122,6 +125,13 @@ export async function submitThought(userId, rawText, emotion, intentType) {
 export async function sweepFallback(windowSeconds) {
   const client = await pool.connect();
   try {
+    // Purge anything abandoned way past the matching window (browser
+    // closed mid-wait, crashed tab, etc.) so it can never ghost-match
+    // a real user much later.
+    await client.query(
+      `DELETE FROM waiting_pool WHERE matched = false AND created_at < now() - interval '2 minutes'`
+    );
+
     await client.query("BEGIN");
     const { rows: expired } = await client.query(
       `SELECT * FROM waiting_pool
@@ -146,10 +156,11 @@ export async function sweepFallback(windowSeconds) {
           a.id,
           b.id,
         ]);
+        const icebreaker = await generateIcebreaker(a.raw_text, b.raw_text);
         const { rows } = await client.query(
           `INSERT INTO sessions (user_a_id, user_b_id, match_type, icebreaker)
            VALUES ($1, $2, 'cluster', $3) RETURNING *`,
-          [a.user_id, b.user_id, `You're both in a ${emotion} headspace right now`]
+          [a.user_id, b.user_id, icebreaker]
         );
         results.push({ session: rows[0], userA: a.user_id, userB: b.user_id });
       }
