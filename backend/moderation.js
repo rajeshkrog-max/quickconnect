@@ -1,0 +1,122 @@
+import { pool } from "./db.js";
+
+const GROQ_API_KEY = process.env.GROQ_API_KEY;
+const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+
+// Tier 1 — instant, no API call, catches the obvious stuff before a
+// message is ever broadcast. Keep this list server-side only.
+const HARD_BLOCK_PATTERNS = [
+  /\b(sex|nude|nudes)\s*(pic|pics|photo|video|call)?\b/i,
+  /\b\d{10}\b/, // raw 10-digit phone numbers — push contact-sharing to explicit user choice, not accidental leaks
+];
+
+export function hardBlockCheck(text) {
+  for (const pattern of HARD_BLOCK_PATTERNS) {
+    if (pattern.test(text)) return true;
+  }
+  return false;
+}
+
+function hashMessage(text) {
+  // Lightweight hash, not cryptographic — just enough to spot exact or
+  // near-identical repeated text without storing raw content long-term.
+  let hash = 0;
+  const normalized = text.toLowerCase().trim();
+  for (let i = 0; i < normalized.length; i++) {
+    hash = (hash << 5) - hash + normalized.charCodeAt(i);
+    hash |= 0;
+  }
+  return String(hash);
+}
+
+/**
+ * Tier 2 — nuanced classification, runs async, never blocks message
+ * delivery. Returns 'clean', 'flag', or 'severe'.
+ */
+export async function classifyMessage(text) {
+  if (!GROQ_API_KEY) return { level: "clean" };
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4000);
+
+    const res = await fetch(GROQ_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${GROQ_API_KEY}`,
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: "openai/gpt-oss-20b",
+        reasoning_effort: "low",
+        max_tokens: 50,
+        messages: [
+          {
+            role: "system",
+            content:
+              'Classify this chat message from a stranger-matching app. Respond with ONLY one word: "clean" if it is normal conversation, "flag" if it is ambiguous, mildly inappropriate, pushy for contact info, or sounds like advertising/promotion, or "severe" if it is sexual, predatory, threatening, or clearly targets a minor. No explanation, just the single word.',
+          },
+          { role: "user", content: text },
+        ],
+      }),
+    });
+    clearTimeout(timeout);
+
+    const data = await res.json();
+    const raw = data.choices?.[0]?.message?.content?.trim().toLowerCase();
+    if (raw?.includes("severe")) return { level: "severe" };
+    if (raw?.includes("flag")) return { level: "flag" };
+    return { level: "clean" };
+  } catch (err) {
+    console.error("Moderation classification failed:", err.message);
+    return { level: "clean" }; // fail open — never let a moderation outage block chat entirely
+  }
+}
+
+/**
+ * Logs a flag and checks for pattern escalation: repeated flags from
+ * the same user, or the same near-identical message sent across
+ * multiple different sessions (the promo/spam fingerprint).
+ */
+export async function logFlagAndCheckEscalation(
+  userId,
+  sessionId,
+  text,
+  severity,
+) {
+  const hash = hashMessage(text);
+
+  await pool.query(
+    `INSERT INTO moderation_flags (session_id, message_hash, flag_type, severity)
+     VALUES ($1, $2, 'ai_classified', $3)`,
+    [sessionId, hash, severity],
+  );
+
+  const { rows: recentFlags } = await pool.query(
+    `SELECT mf.* FROM moderation_flags mf
+     JOIN sessions s ON s.id = mf.session_id
+     WHERE (s.user_a_id = $1 OR s.user_b_id = $1)
+       AND mf.created_at > now() - interval '24 hours'`,
+    [userId],
+  );
+
+  const { rows: duplicateAcrossSessions } = await pool.query(
+    `SELECT COUNT(DISTINCT session_id) as cnt FROM moderation_flags
+     WHERE message_hash = $1 AND created_at > now() - interval '24 hours'`,
+    [hash],
+  );
+
+  const shouldEscalate =
+    recentFlags.length >= 3 ||
+    Number(duplicateAcrossSessions[0]?.cnt || 0) >= 3;
+
+  if (shouldEscalate) {
+    await pool.query(
+      `UPDATE users SET is_banned = true, ban_reason = 'auto-suspended: repeated flagged pattern' WHERE id = $1`,
+      [userId],
+    );
+  }
+
+  return shouldEscalate;
+}
