@@ -1695,3 +1695,261 @@ html, body {
   box-shadow: 0 12px 28px -8px rgba(255, 112, 67, 0.45);
   width: 100%;
 }
+
+/* ===== Chat room =====
+   Nested under .chat-content so these override the original .icebreaker/
+   .messages/.bubble/.chat-input-row/.timer/.chat-actions/.soft-flag-chip
+   rules via specificity — original rules untouched, still there, just
+   outranked when inside this new wrapper. */
+
+.chat-root {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--inp-cream);
+  margin: -24px -20px -16px;
+  padding: 16px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-mesh {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.chat-blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(70px);
+  opacity: 0.25;
+}
+.chat-blob-1 {
+  width: 200px;
+  height: 200px;
+  top: -70px;
+  left: -60px;
+  background: var(--inp-lavender);
+}
+.chat-blob-2 {
+  width: 180px;
+  height: 180px;
+  bottom: -70px;
+  right: -50px;
+  background: var(--inp-coral);
+}
+
+.chat-content {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-content .chat-topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-shrink: 0;
+}
+.chat-content .icebreaker {
+  flex: 1;
+  padding: 11px 14px;
+  border-radius: 16px;
+  background: linear-gradient(100deg, rgba(255, 138, 101, 0.12), rgba(167, 139, 250, 0.12));
+  border: 1px solid rgba(167, 139, 250, 0.2);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--inp-ink-soft);
+  line-height: 1.4;
+}
+.chat-content .timer-chip {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: var(--inp-white);
+  border: 1px solid var(--inp-line);
+  min-width: 58px;
+}
+.chat-content .timer-label {
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--inp-ink-faint);
+  margin-bottom: 1px;
+}
+.chat-content .timer {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--inp-teal);
+  white-space: nowrap;
+}
+
+.chat-content .messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 4px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  order: 2;
+}
+
+.chat-content .bubble {
+  max-width: 76%;
+  padding: 11px 15px;
+  border-radius: 18px;
+  font-size: 14.5px;
+  line-height: 1.45;
+  word-wrap: break-word;
+}
+.chat-content .bubble.theirs {
+  align-self: flex-start;
+  background: var(--inp-white);
+  border: 1px solid var(--inp-line);
+  color: var(--inp-ink);
+  border-bottom-left-radius: 5px;
+}
+.chat-content .bubble.mine {
+  align-self: flex-end;
+  color: #fff;
+  border-bottom-right-radius: 5px;
+  background: linear-gradient(120deg, var(--inp-coral), var(--inp-teal-bright));
+}
+
+.chat-content .typing-indicator {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 13px 16px;
+}
+.chat-content .typing-indicator span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--inp-ink-faint);
+  animation: typingBounce 1.2s ease-in-out infinite;
+}
+.chat-content .typing-indicator span:nth-child(2) { animation-delay: 0.15s; }
+.chat-content .typing-indicator span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes typingBounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.5; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
+
+/* soft-flag-chip is appended by JS as the last child of .chat-content —
+   flex `order` visually places it between messages and the input row
+   regardless of DOM position, without touching showSoftFlag()'s logic. */
+.chat-content .soft-flag-chip {
+  order: 3;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 13px;
+  margin: 0 4px 8px;
+  border-radius: 12px;
+  background: rgba(214, 69, 69, 0.1);
+  border: 1px solid rgba(214, 69, 69, 0.25);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #d64545;
+  cursor: pointer;
+}
+
+.chat-content .chat-input-row {
+  order: 4;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.chat-content .msg-input-wrap {
+  flex: 1;
+  background: var(--inp-white);
+  border: 1.5px solid var(--inp-line-strong);
+  border-radius: 22px;
+  padding: 4px 6px 4px 16px;
+  display: flex;
+  align-items: center;
+  transition: border-color 250ms ease, box-shadow 250ms ease;
+}
+.chat-content .msg-input-wrap.is-focused {
+  border-color: var(--inp-coral);
+  box-shadow: 0 0 0 3px rgba(255, 138, 101, 0.12);
+}
+.chat-content .chat-input-row input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 14.5px;
+  color: var(--inp-ink);
+  padding: 10px 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+.chat-content .chat-input-row input::placeholder {
+  color: var(--inp-ink-faint);
+}
+.chat-content .send-btn {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: none;
+  background: var(--inp-line-strong);
+  color: var(--inp-ink-faint);
+  cursor: not-allowed;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 250ms ease, box-shadow 250ms ease, transform 150ms ease;
+}
+.chat-content .send-btn.ready {
+  background: linear-gradient(135deg, var(--inp-coral), var(--inp-teal-bright));
+  color: #fff;
+  cursor: pointer;
+  box-shadow: 0 8px 20px -6px rgba(255, 112, 67, 0.45);
+}
+.chat-content .send-btn:active { transform: scale(0.92); }
+.chat-content .send-btn svg { width: 18px; height: 18px; }
+
+.chat-content .chat-actions {
+  order: 5;
+  flex-shrink: 0;
+  display: flex;
+  justify-content: center;
+  gap: 22px;
+  margin-top: 12px;
+}
+.chat-content .end-chat-link,
+.chat-content .report-link {
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.chat-content .end-chat-link svg,
+.chat-content .report-link svg {
+  width: 13px;
+  height: 13px;
+}
+.chat-content .end-chat-link { color: var(--inp-ink-faint); }
+.chat-content .report-link { color: #d64545; }
+
+.chat-content .chat-topbar { order: 1; }

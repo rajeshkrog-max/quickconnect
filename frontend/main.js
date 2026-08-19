@@ -10,6 +10,7 @@ let userId;
 let currentRoomToken;
 let currentSessionId;
 let sessionEndAt;
+let typingIndicatorTimeout;
 
 // ===== Intro / onboarding video slider =====
 // Shown once per device before the existing auth/consent flow. Renders as a
@@ -41,6 +42,17 @@ const INTRO_SLIDE_DURATION = 4500; // ms, matches the dot progress animation
 
 function hasSeenIntro() {
   return localStorage.getItem(INTRO_SEEN_KEY) === "1";
+}
+
+// The backend has no column tracking "has this device done the phone
+// step" — there's no real OTP verification yet, so there's nothing
+// server-side to check. This is a device-local gate only, same pattern
+// as the intro. Once real OTP exists, this should be replaced with a
+// real server-side flag tied to the verified phone number instead.
+const PHONE_SEEN_KEY = "qc_seen_phone";
+
+function hasSeenPhone() {
+  return localStorage.getItem(PHONE_SEEN_KEY) === "1";
 }
 
 function renderIntro(onComplete) {
@@ -522,42 +534,17 @@ function renderPhoneOnboarding(onComplete) {
 
   sendBtn.addEventListener("click", () => {
     if (sendBtn.disabled) return;
-    // NOT WIRED YET — no real OTP verification. For now (internal team
-    // testing only) this skips straight to username selection so the
-    // rest of the flow can be tested end-to-end. Swap in the real
-    // MSG91 (or equivalent) OTP widget here later, and only call
-    // completeIntro() below once verification actually succeeds.
+    // NOT WIRED YET — no real OTP verification. Going live deliberately
+    // without it (closed team-testing phase only, confirmed) — this
+    // skips straight to username selection. Swap in the real MSG91 (or
+    // equivalent) OTP widget here later, and only proceed once
+    // verification actually succeeds.
+    localStorage.setItem(PHONE_SEEN_KEY, "1");
     if (overlay._phoneOnbCleanup) overlay._phoneOnbCleanup();
     renderUsernamePicker(onComplete);
   });
 
   overlay._phoneOnbCleanup = () => overlay.remove();
-}
-
-// ----- Manual preview trigger (dev-only, does not affect real users) -----
-// Open the app with ?previewPhone appended to the URL to see this screen
-// in isolation, e.g. http://localhost:5173/?previewPhone
-// Remove this block (or leave it — it's inert for normal users) once the
-// screen is wired into the real flow for good.
-const PHONE_ONBOARDING_PREVIEW = new URLSearchParams(
-  window.location.search,
-).has("previewPhone");
-
-if (PHONE_ONBOARDING_PREVIEW) {
-  authenticate()
-    .then(() => {
-      renderPhoneOnboarding((chosenUsername) => {
-        alert(
-          `[preview] Username "${chosenUsername}" saved for real — this would continue into the real app flow.`,
-        );
-      });
-    })
-    .catch((err) => {
-      console.error("[preview] authenticate() failed:", err);
-      alert(
-        "[preview] Couldn't authenticate — check that the backend is reachable.",
-      );
-    });
 }
 
 function getDeviceId() {
@@ -634,7 +621,7 @@ function renderConsentScreen() {
       }),
     });
     if (res.ok) {
-      renderUsernameScreen();
+      routeToScreen();
     } else {
       document.getElementById("consentError").textContent =
         "Something went wrong, try again.";
@@ -1059,28 +1046,82 @@ function enterRoom(roomToken, icebreaker, sessionId) {
   socket.emit("joinRoom", { roomToken });
 
   app.innerHTML = `
-    <div class="screen">
-      <div class="icebreaker">${escapeHtml(icebreaker)}</div>
-      <div class="messages" id="messages"></div>
-      <div class="chat-input-row">
-        <input id="msgInput" placeholder="Type a message" maxlength="500" />
-        <span class="timer" id="timer">20:00 left</span>
+    <div class="chat-root">
+      <div class="chat-mesh">
+        <div class="chat-blob chat-blob-1"></div>
+        <div class="chat-blob chat-blob-2"></div>
       </div>
-      <div class="chat-actions">
-        <span id="endChatBtn" class="end-chat-link">End chat</span>
-        <span id="reportBtn" class="report-link">Report this conversation</span>
+      <div class="chat-content">
+        <div class="chat-topbar">
+          <div class="icebreaker">💭 ${escapeHtml(icebreaker)}</div>
+          <div class="timer-chip">
+            <span class="timer-label">Left</span>
+            <span class="timer" id="timer">20:00 left</span>
+          </div>
+        </div>
+        <div class="messages" id="messages"></div>
+        <div class="chat-input-row">
+          <div class="msg-input-wrap" id="msgInputWrap">
+            <input id="msgInput" placeholder="Type a message" maxlength="500" />
+          </div>
+          <button class="send-btn" id="sendMsgBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+          </button>
+        </div>
+        <div class="chat-actions">
+          <span id="endChatBtn" class="end-chat-link">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            End chat
+          </span>
+          <span id="reportBtn" class="report-link">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4M12 17h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+            Report this conversation
+          </span>
+        </div>
       </div>
     </div>
   `;
 
   const input = document.getElementById("msgInput");
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && input.value.trim()) {
-      clearSoftFlag();
-      socket.emit("chatMessage", { roomToken, text: input.value.trim() });
-      input.value = "";
+  const inputWrap = document.getElementById("msgInputWrap");
+  const sendBtn = document.getElementById("sendMsgBtn");
+
+  input.addEventListener("focus", () => inputWrap.classList.add("is-focused"));
+  input.addEventListener("blur", () => inputWrap.classList.remove("is-focused"));
+
+  // Shared send path — the original Enter-key handler and the new send
+  // button both call this, so there's exactly one place that actually
+  // talks to the socket. Same guard, same emit, same clear as before.
+  function sendMessage() {
+    if (!input.value.trim()) return;
+    clearSoftFlag();
+    socket.emit("chatMessage", { roomToken, text: input.value.trim() });
+    input.value = "";
+    sendBtn.classList.remove("ready");
+  }
+
+  input.addEventListener("input", () => {
+    sendBtn.classList.toggle("ready", input.value.trim().length > 0);
+
+    // Typing indicator emit — throttled to at most once every 1.5s while
+    // actively typing. NOT WIRED SERVER-SIDE YET: this emits harmlessly
+    // into the void until the backend adds a relay handler for "typing"
+    // (mirroring however chatMessage is currently relayed to the other
+    // socket in the room). Safe no-op in the meantime.
+    const now = Date.now();
+    if (!sendMessage._lastTypingEmit || now - sendMessage._lastTypingEmit > 1500) {
+      socket.emit("typing", { roomToken });
+      sendMessage._lastTypingEmit = now;
     }
   });
+
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && input.value.trim()) {
+      sendMessage();
+    }
+  });
+
+  sendBtn.addEventListener("click", sendMessage);
 
   document.getElementById("reportBtn").addEventListener("click", async () => {
     await fetch(`${API_BASE}/api/report`, {
@@ -1112,6 +1153,31 @@ function enterRoom(roomToken, icebreaker, sessionId) {
   });
 
   startTimer();
+}
+
+// ----- Typing indicator (remote side) -----
+// Shows a "theirs"-styled bubble with animated dots when the other user
+// is typing, auto-hides after 3s of no new typing events. Only acts if
+// the chat room is actually the screen currently on-screen.
+function showTypingIndicator() {
+  const container = document.getElementById("messages");
+  if (!container) return;
+
+  let dots = document.getElementById("typingIndicator");
+  if (!dots) {
+    dots = document.createElement("div");
+    dots.id = "typingIndicator";
+    dots.className = "bubble theirs typing-indicator";
+    dots.innerHTML = `<span></span><span></span><span></span>`;
+    container.appendChild(dots);
+    container.scrollTop = container.scrollHeight;
+  }
+
+  clearTimeout(typingIndicatorTimeout);
+  typingIndicatorTimeout = setTimeout(() => {
+    const stillThere = document.getElementById("typingIndicator");
+    if (stillThere) stillThere.remove();
+  }, 3000);
 }
 
 function showSoftFlag(note) {
@@ -1168,6 +1234,8 @@ function startTimer() {
 function appendMessage(text, mine) {
   const container = document.getElementById("messages");
   if (!container) return;
+  const existingTyping = document.getElementById("typingIndicator");
+  if (existingTyping) existingTyping.remove();
   const bubble = document.createElement("div");
   bubble.className = `bubble ${mine ? "mine" : "theirs"}`;
   bubble.textContent = text;
@@ -1193,6 +1261,13 @@ async function init() {
     appendMessage(data.text, data.from === socket.id);
   });
 
+  socket.on("typing", (data) => {
+    // Ignore our own echoed-back typing events, same guard pattern as
+    // chatMessage above. No-ops harmlessly if the backend doesn't relay
+    // this event yet — see the comment in enterRoom()'s input listener.
+    if (data.from !== socket.id) showTypingIndicator();
+  });
+
   socket.on("sessionEnded", () => {
     alert("This conversation has ended.");
     renderInputScreen();
@@ -1208,6 +1283,13 @@ async function init() {
 
   // Route to the right starting screen based on what's already done —
   // never assume, always ask the server what this user still needs.
+  // Reused (not just called once) as the completion callback for
+  // consent/phone/username below, so each step re-checks real server
+  // state rather than assuming what comes next.
+  await routeToScreen();
+}
+
+async function routeToScreen() {
   const meRes = await fetch(`${API_BASE}/api/me`, {
     headers: { Authorization: `Bearer ${authToken}` },
   });
@@ -1216,7 +1298,14 @@ async function init() {
   if (!me.consented) {
     renderConsentScreen();
   } else if (!me.username) {
-    renderUsernameScreen();
+    // Phone step is device-gated (see hasSeenPhone above) since there's
+    // no server-side field for it yet — no real OTP, confirmed
+    // deliberate for now, closed team-testing phase only.
+    if (hasSeenPhone()) {
+      renderUsernamePicker(routeToScreen);
+    } else {
+      renderPhoneOnboarding(routeToScreen);
+    }
   } else {
     renderInputScreen();
   }

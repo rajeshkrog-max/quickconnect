@@ -479,6 +479,23 @@ io.on("connection", (socket) => {
     }
   });
 
+  // Typing indicator — relay-only, no DB write, no moderation. Uses the
+  // same roomToken -> session:sessionId room as joinRoom/chatMessage, and
+  // socket.to() (not io.to()) so it only reaches the OTHER participant,
+  // same convention as partnerOnline above. Client already throttles
+  // this to ~once per 1.5s while typing, so no separate rate limit here.
+  socket.on("typing", ({ roomToken }) => {
+    try {
+      const payload = jwt.verify(roomToken, process.env.JWT_SECRET);
+      socket
+        .to(`session:${payload.sessionId}`)
+        .emit("typing", { from: socket.id });
+    } catch {
+      // Non-critical — a bad/expired token here just means no typing
+      // indicator shows, not worth surfacing an error for.
+    }
+  });
+
   socket.on("chatMessage", async ({ roomToken, text }) => {
     try {
       const payload = jwt.verify(roomToken, process.env.JWT_SECRET);
