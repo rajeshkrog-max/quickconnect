@@ -683,19 +683,61 @@ function renderUsernameScreen() {
 
 async function renderSettings() {
   app.innerHTML = `
-    <div class="screen">
-      <div class="top-bar">
-        <span id="backIcon" class="settings-icon">←</span>
-        <span style="font-size:14px;font-weight:500">Settings</span>
-        <span></span>
+    <div class="set-root">
+      <div class="set-mesh">
+        <div class="set-blob set-blob-1"></div>
+        <div class="set-blob set-blob-2"></div>
       </div>
-      <div style="margin-top:20px">
-        <div style="font-size:11px;color:var(--text-muted);margin-bottom:8px">BLOCKED USERS</div>
-        <div id="blockedList" style="font-size:12px;color:var(--text-muted)">Loading...</div>
+      <div class="set-content">
+        <div class="set-header">
+          <span id="backIcon" class="set-back-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          </span>
+          <div class="set-title">Settings</div>
+        </div>
+
+        <div class="set-section-label">Privacy</div>
+        <div class="set-card">
+          <div class="set-subheader">Blocked users</div>
+          <div id="blockedList" class="set-blocked-list">Loading...</div>
+        </div>
+
+        <div class="set-section-label">Account</div>
+        <div class="set-card">
+          <div id="logoutRow" class="set-row">
+            <div class="set-row-left">
+              <div class="set-row-icon account">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>
+              </div>
+              <div class="set-row-label">Log out</div>
+            </div>
+            <svg class="set-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+          </div>
+          <div id="deleteRow" class="set-row danger">
+            <div class="set-row-left">
+              <div class="set-row-icon danger">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+              </div>
+              <div class="set-row-label">Delete account</div>
+            </div>
+            <svg class="set-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+          </div>
+        </div>
+
+        <div class="set-spacer"></div>
+        <div class="set-version">QuickConnect · v0</div>
       </div>
-      <div style="flex:1"></div>
-      <div id="logoutRow" class="settings-row">Log out</div>
-      <div id="deleteRow" class="settings-row" style="color:#C0392B">Delete account</div>
+
+      <div class="set-modal-overlay" id="deleteModalOverlay">
+        <div class="set-modal-card">
+          <div class="set-modal-title">Delete your account?</div>
+          <div class="set-modal-body">This permanently deletes your account and data. This can't be undone.</div>
+          <div class="set-modal-actions">
+            <button class="set-modal-btn cancel" id="cancelDeleteBtn">Cancel</button>
+            <button class="set-modal-btn confirm" id="confirmDeleteBtn">Delete</button>
+          </div>
+        </div>
+      </div>
     </div>
   `;
 
@@ -708,15 +750,22 @@ async function renderSettings() {
     location.reload();
   });
 
-  document.getElementById("deleteRow").addEventListener("click", async () => {
-    if (!confirm("This permanently deletes your account. Are you sure?"))
-      return;
-    await fetch(`${API_BASE}/api/account`, {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${authToken}` },
-    });
-    localStorage.removeItem("qc_device_id");
-    location.reload();
+  const deleteModalOverlay = document.getElementById("deleteModalOverlay");
+  document.getElementById("deleteRow").addEventListener("click", () => {
+    deleteModalOverlay.classList.add("show");
+  });
+  document.getElementById("cancelDeleteBtn").addEventListener("click", () => {
+    deleteModalOverlay.classList.remove("show");
+  });
+  document
+    .getElementById("confirmDeleteBtn")
+    .addEventListener("click", async () => {
+      await fetch(`${API_BASE}/api/account`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      localStorage.removeItem("qc_device_id");
+      location.reload();
   });
 
   const res = await fetch(`${API_BASE}/api/blocks`, {
@@ -726,19 +775,19 @@ async function renderSettings() {
   const listEl = document.getElementById("blockedList");
 
   if (!data.blocked || data.blocked.length === 0) {
-    listEl.textContent = "You haven't blocked anyone.";
+    listEl.innerHTML = `<div class="set-empty-note">You haven't blocked anyone.</div>`;
     return;
   }
 
   listEl.innerHTML = "";
   data.blocked.forEach((user) => {
     const row = document.createElement("div");
-    row.className = "settings-row";
-    row.innerHTML = `<span>${escapeHtml(user.username || "unknown")}</span><span class="unblock-btn" data-id="${user.id}">Unblock</span>`;
+    row.className = "set-blocked-row";
+    row.innerHTML = `<span class="set-blocked-name">${escapeHtml(user.username || "unknown")}</span><span class="set-unblock-btn" data-id="${user.id}">Unblock</span>`;
     listEl.appendChild(row);
   });
 
-  listEl.querySelectorAll(".unblock-btn").forEach((btn) => {
+  listEl.querySelectorAll(".set-unblock-btn").forEach((btn) => {
     btn.addEventListener("click", async (e) => {
       const id = e.target.dataset.id;
       await fetch(`${API_BASE}/api/block/${id}`, {
