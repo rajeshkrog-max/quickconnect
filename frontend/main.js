@@ -439,6 +439,7 @@ function enterRoom(roomToken, icebreaker, sessionId) {
   const input = document.getElementById("msgInput");
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && input.value.trim()) {
+      clearSoftFlag();
       socket.emit("chatMessage", { roomToken, text: input.value.trim() });
       input.value = "";
     }
@@ -488,6 +489,18 @@ function showSoftFlag(note) {
 
   const messages = document.getElementById("messages");
   if (messages) messages.parentElement.appendChild(chip);
+
+  // Auto-dismiss — this is a momentary nudge about one specific
+  // message, not a persistent status. It shouldn't linger.
+  setTimeout(() => {
+    const stillThere = document.getElementById("softFlagChip");
+    if (stillThere) stillThere.remove();
+  }, 8000);
+}
+
+function clearSoftFlag() {
+  const existing = document.getElementById("softFlagChip");
+  if (existing) existing.remove();
 }
 
 function startTimer() {
