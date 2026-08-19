@@ -17,6 +17,7 @@ import {
   classifyMessage,
   logFlagAndCheckEscalation,
 } from "./moderation.js";
+import { moderateUsername } from "./groq.js";
 
 dotenv.config();
 
@@ -39,6 +40,17 @@ const submitLimiter = rateLimit({
   max: 1,
   keyGenerator: (req) => req.userId,
   message: { error: "Slow down — one thought at a time." },
+});
+
+// Rate limit the live username-check endpoint — it's called on every
+// keystroke (debounced client-side), and each check can trigger a real
+// Groq API call, so this bounds cost even if the client debounce is
+// bypassed or misbehaves.
+const usernameCheckLimiter = rateLimit({
+  windowMs: 1000,
+  max: 2,
+  keyGenerator: (req) => req.userId,
+  message: { error: "Slow down a little." },
 });
 
 // --- Auth: anonymous device identity, not email/phone at this stage ---
@@ -120,6 +132,47 @@ app.post("/api/username", requireAuth, async (req, res) => {
     res.status(500).json({ error: "Something went wrong" });
   }
 });
+
+// --- Live username availability + moderation check (called as-you-type) ---
+// Order matters here for cost: format check (free) -> DB uniqueness check
+// (cheap) -> Groq moderation (only runs if the name is actually available,
+// since there's no point moderating a name nobody can have anyway).
+app.get(
+  "/api/username/check",
+  requireAuth,
+  usernameCheckLimiter,
+  async (req, res) => {
+    const raw = (req.query.name || "").toString();
+
+    if (!/^[a-z0-9_]{3,20}$/i.test(raw)) {
+      return res.json({
+        available: false,
+        reason: "invalid",
+        message: "3-20 letters, numbers, underscores only",
+      });
+    }
+
+    const { rows } = await pool.query(
+      `SELECT 1 FROM users WHERE lower(username) = lower($1) LIMIT 1`,
+      [raw],
+    );
+    if (rows.length > 0) {
+      return res.json({ available: false, reason: "taken" });
+    }
+
+    const mod = await moderateUsername(raw);
+    if (mod.blocked) {
+      return res.json({
+        available: false,
+        reason: "blocked",
+        message: mod.reason,
+        suggestions: mod.suggestions,
+      });
+    }
+
+    res.json({ available: true });
+  },
+);
 
 // --- Record DPDP consent explicitly, with real timestamps ---
 app.post("/api/consent", requireAuth, async (req, res) => {

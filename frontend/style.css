@@ -499,3 +499,644 @@ html, body {
 .intro-slide-thumb.dragging {
   cursor: grabbing;
 }
+
+/* ===== Phone verification onboarding (Welcome + Phone entry) =====
+   Continues the intro's visual language (reuses --intro-* vars) with one
+   addition: --phone-sage for the "trust/safety" screen, distinct from the
+   ember accent used for the actual action (entering your number). This
+   module is currently PREVIEW-ONLY — see the PHONE_ONBOARDING_PREVIEW
+   trigger in main.js. Not part of the live user flow yet. */
+
+:root {
+  --phone-sage: #5c7a6a;
+  --phone-paper-faint: rgba(242, 237, 228, 0.4);
+  --phone-line-strong: rgba(242, 237, 228, 0.3);
+}
+
+.phone-onb-root {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  max-width: 480px;
+  margin: 0 auto;
+  overflow: hidden;
+  background: var(--intro-ink-900);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.phone-onb-step {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(24px);
+  transition: opacity 420ms ease, transform 420ms ease;
+}
+.phone-onb-step.is-active {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+.phone-onb-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.phone-onb-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(11, 13, 18, 0.35) 0%,
+    rgba(11, 13, 18, 0.55) 40%,
+    rgba(11, 13, 18, 0.92) 78%,
+    rgba(11, 13, 18, 0.99) 100%
+  );
+}
+
+.phone-onb-marker {
+  position: absolute;
+  top: 56px;
+  left: 24px;
+  right: 24px;
+  display: flex;
+  gap: 6px;
+  z-index: 6;
+}
+.phone-onb-marker-offset {
+  left: 68px;
+}
+.phone-onb-marker .seg {
+  flex: 1;
+  height: 2.5px;
+  background: rgba(242, 237, 228, 0.18);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.phone-onb-marker .seg .fill {
+  height: 100%;
+  width: 0%;
+  background: var(--intro-paper);
+  border-radius: 2px;
+}
+.phone-onb-marker .seg.done .fill {
+  width: 100%;
+}
+
+.phone-onb-back {
+  position: absolute;
+  top: 56px;
+  left: 24px;
+  z-index: 8;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--intro-line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.phone-onb-back svg {
+  width: 14px;
+  height: 14px;
+  stroke: var(--intro-paper);
+}
+
+.phone-onb-content {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  top: 120px;
+  bottom: 36px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+}
+.phone-onb-spacer {
+  flex: 1 1 auto;
+  min-height: 16px;
+}
+
+.phone-onb-eyebrow {
+  font-family: "SF Mono", "JetBrains Mono", monospace;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.phone-onb-eyebrow::before {
+  content: "";
+  width: 14px;
+  height: 1px;
+  background: currentColor;
+}
+.phone-onb-eyebrow-sage { color: var(--phone-sage); }
+.phone-onb-eyebrow-ember { color: var(--intro-ember); }
+
+.phone-onb-headline {
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-weight: 500;
+  font-size: 30px;
+  line-height: 1.2;
+  color: var(--intro-paper);
+  margin-bottom: 16px;
+  letter-spacing: -0.01em;
+}
+
+.phone-onb-body {
+  font-family: "SF Mono", "JetBrains Mono", monospace;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--intro-paper-dim);
+  max-width: 300px;
+}
+
+.phone-onb-reasons {
+  margin-top: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.phone-onb-reason {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.phone-onb-reason-icon {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: rgba(92, 122, 106, 0.15);
+  border: 1px solid rgba(92, 122, 106, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.phone-onb-reason-icon svg {
+  width: 15px;
+  height: 15px;
+  stroke: var(--phone-sage);
+}
+.phone-onb-reason-title {
+  font-family: -apple-system, sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--intro-paper);
+  margin-bottom: 3px;
+}
+.phone-onb-reason-sub {
+  font-family: "SF Mono", "JetBrains Mono", monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--intro-paper-dim);
+}
+
+.phone-onb-field-row {
+  margin-top: 28px;
+  display: flex;
+  gap: 8px;
+}
+.phone-onb-country {
+  flex-shrink: 0;
+  width: 96px;
+  background: rgba(242, 237, 228, 0.06);
+  border: 1px solid var(--phone-line-strong);
+  border-radius: 14px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--intro-paper);
+  font-family: "SF Mono", "JetBrains Mono", monospace;
+  font-size: 14px;
+  cursor: pointer;
+}
+.phone-onb-country-code {
+  font-size: 13px;
+  color: var(--intro-paper-dim);
+}
+.phone-onb-chevron {
+  margin-left: auto;
+  width: 10px;
+  height: 10px;
+  opacity: 0.5;
+}
+.phone-onb-number-wrap {
+  flex: 1;
+  background: rgba(242, 237, 228, 0.06);
+  border: 1px solid var(--phone-line-strong);
+  border-radius: 14px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+}
+.phone-onb-number-wrap input {
+  width: 100%;
+  height: 52px;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--intro-paper);
+  font-family: "SF Mono", "JetBrains Mono", monospace;
+  font-size: 16px;
+  letter-spacing: 0.03em;
+}
+.phone-onb-number-wrap input::placeholder {
+  color: var(--phone-paper-faint);
+}
+
+.phone-onb-field-note {
+  margin-top: 10px;
+  font-family: "SF Mono", "JetBrains Mono", monospace;
+  font-size: 11px;
+  color: var(--phone-paper-faint);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.phone-onb-field-note svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  stroke: var(--phone-paper-faint);
+}
+
+.phone-onb-terms-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 20px;
+  padding: 14px;
+  background: rgba(242, 237, 228, 0.05);
+  border: 1px solid var(--intro-line);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.phone-onb-terms-row input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  margin-top: 1px;
+  flex-shrink: 0;
+  accent-color: var(--intro-ember);
+}
+.phone-onb-terms-row span {
+  font-family: "SF Mono", "JetBrains Mono", monospace;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--intro-paper-dim);
+}
+.phone-onb-terms-row a {
+  color: var(--intro-ember);
+  text-decoration: underline;
+}
+
+.phone-onb-cta {
+  flex-shrink: 0;
+  margin-top: 16px;
+}
+.phone-onb-btn {
+  width: 100%;
+  height: 56px;
+  border-radius: 100px;
+  border: none;
+  font-family: -apple-system, sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.phone-onb-btn-sage {
+  background: var(--intro-paper);
+  color: var(--intro-ink-900);
+}
+.phone-onb-btn-ember {
+  background: var(--intro-ember);
+  color: var(--intro-paper);
+}
+.phone-onb-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.phone-onb-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* ===== Username picker (real backend, no video — ambient texture only) ===== */
+:root {
+  --uname-red: #e05b5b;
+  --uname-sage-bright: #7fb894;
+}
+
+.uname-root {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  max-width: 480px;
+  margin: 0 auto;
+  overflow: hidden;
+  background: var(--intro-ink-900);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.uname-ambient {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+      circle at 20% 10%,
+      rgba(232, 115, 74, 0.06) 0%,
+      transparent 45%
+    ),
+    radial-gradient(circle at 85% 85%, rgba(92, 122, 106, 0.08) 0%, transparent 50%),
+    linear-gradient(160deg, #0e1015 0%, #0b0d12 100%);
+}
+.uname-ambient::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(rgba(242, 237, 228, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(242, 237, 228, 0.025) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(circle at 50% 30%, black 0%, transparent 70%);
+}
+
+.uname-content {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 64px 24px 36px;
+}
+
+.uname-eyebrow {
+  font-family: "SF Mono", "JetBrains Mono", monospace;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--uname-sage-bright);
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.uname-eyebrow::before {
+  content: "";
+  width: 14px;
+  height: 1px;
+  background: currentColor;
+}
+
+.uname-headline {
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-weight: 500;
+  font-size: 30px;
+  line-height: 1.2;
+  color: var(--intro-paper);
+  margin-bottom: 12px;
+  letter-spacing: -0.01em;
+}
+
+.uname-body {
+  font-family: "SF Mono", "JetBrains Mono", monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--intro-paper-dim);
+  max-width: 300px;
+  margin-bottom: 32px;
+}
+
+.uname-input-shell {
+  position: relative;
+  border-radius: 18px;
+  padding: 2px;
+  background: linear-gradient(135deg, rgba(242, 237, 228, 0.15), rgba(242, 237, 228, 0.08));
+  transition: background 420ms ease, box-shadow 420ms ease;
+}
+.uname-input-shell.state-checking {
+  background: linear-gradient(
+    120deg,
+    var(--intro-ember),
+    rgba(232, 115, 74, 0.2),
+    var(--intro-ember),
+    rgba(232, 115, 74, 0.2)
+  );
+  background-size: 300% 300%;
+  animation: unameShimmer 1.6s ease infinite;
+  box-shadow: 0 0 24px -4px rgba(232, 115, 74, 0.35);
+}
+.uname-input-shell.state-available {
+  background: linear-gradient(135deg, var(--uname-sage-bright), var(--phone-sage, #5c7a6a));
+  box-shadow: 0 0 28px -4px rgba(127, 184, 148, 0.4);
+}
+.uname-input-shell.state-taken {
+  background: var(--uname-red);
+  box-shadow: 0 0 28px -4px rgba(224, 91, 91, 0.4);
+}
+@keyframes unameShimmer {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+.uname-input-inner {
+  background: #0e1015;
+  border-radius: 16px;
+  padding: 16px 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.uname-input-inner input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--intro-paper);
+  font-family: "SF Mono", "JetBrains Mono", monospace;
+  font-size: 17px;
+  letter-spacing: 0.01em;
+}
+.uname-input-inner input::placeholder {
+  color: var(--phone-paper-faint, rgba(242, 237, 228, 0.4));
+}
+
+.uname-status-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.uname-spinner {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid rgba(232, 115, 74, 0.25);
+  border-top-color: var(--intro-ember);
+  animation: unameSpin 0.7s linear infinite;
+  display: none;
+}
+.state-checking .uname-spinner {
+  display: block;
+}
+@keyframes unameSpin {
+  to { transform: rotate(360deg); }
+}
+
+.uname-check-icon,
+.uname-cross-icon {
+  display: none;
+  width: 18px;
+  height: 18px;
+}
+.state-available .uname-check-icon {
+  display: block;
+  stroke: var(--uname-sage-bright);
+}
+.state-taken .uname-cross-icon {
+  display: block;
+  stroke: var(--uname-red);
+}
+
+.uname-status-row {
+  margin-top: 12px;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+}
+.uname-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 100px;
+  font-family: "SF Mono", "JetBrains Mono", monospace;
+  font-size: 11.5px;
+  font-weight: 500;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 250ms ease, transform 250ms ease;
+}
+.uname-chip.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+.uname-chip.checking {
+  background: rgba(232, 115, 74, 0.12);
+  color: var(--intro-ember);
+}
+.uname-chip.available {
+  background: rgba(127, 184, 148, 0.14);
+  color: var(--uname-sage-bright);
+}
+.uname-chip.taken {
+  background: rgba(224, 91, 91, 0.14);
+  color: var(--uname-red);
+}
+.uname-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.uname-ai-panel {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(232, 115, 74, 0.06);
+  border: 1px solid rgba(232, 115, 74, 0.25);
+  max-height: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition: max-height 350ms ease, opacity 300ms ease;
+}
+.uname-ai-panel.show {
+  max-height: 220px;
+  opacity: 1;
+}
+.uname-ai-label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--intro-ember);
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.uname-ai-msg {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--intro-paper-dim);
+  margin-bottom: 12px;
+}
+.uname-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.uname-suggestion-chip {
+  padding: 7px 12px;
+  border-radius: 100px;
+  background: rgba(242, 237, 228, 0.08);
+  border: 1px solid var(--phone-line-strong, rgba(242, 237, 228, 0.3));
+  color: var(--intro-paper);
+  font-family: "SF Mono", "JetBrains Mono", monospace;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 150ms ease;
+}
+.uname-suggestion-chip:hover {
+  background: rgba(242, 237, 228, 0.15);
+}
+
+.uname-hint {
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--phone-paper-faint, rgba(242, 237, 228, 0.4));
+  line-height: 1.5;
+}
+
+.uname-spacer {
+  flex: 1 1 auto;
+  min-height: 16px;
+}
+
+.uname-cta {
+  width: 100%;
+  height: 56px;
+  border-radius: 100px;
+  border: none;
+  background: var(--intro-paper);
+  color: var(--intro-ink-900);
+  font-family: -apple-system, sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 200ms ease, background 250ms ease;
+}
+.uname-cta.ready {
+  background: var(--uname-sage-bright);
+}
+.uname-cta:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}

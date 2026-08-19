@@ -204,6 +204,362 @@ function completeIntro(overlay, onComplete) {
   onComplete();
 }
 
+// ===== Username picker (real backend + real Groq moderation) =====
+// Live-checks availability AND runs Groq moderation (impersonation of
+// real/public figures, slurs, etc.) via GET /api/username/check as the
+// person types, debounced. Requires a valid authToken — the preview
+// trigger below calls authenticate() first specifically so this works
+// for real during team testing, not just visually.
+function renderUsernamePicker(onComplete) {
+  const overlay = document.createElement("div");
+  overlay.id = "usernamePickerOverlay";
+  overlay.className = "uname-root";
+
+  overlay.innerHTML = `
+    <div class="uname-ambient"></div>
+    <div class="uname-content">
+      <div class="uname-eyebrow">Last step</div>
+      <div class="uname-headline">Pick your<br>username.</div>
+      <div class="uname-body">This is what people see instead of your face. Make it yours — not anyone else's.</div>
+
+      <div class="uname-input-shell" id="unameShell">
+        <div class="uname-input-inner">
+          <input type="text" id="unameInput" placeholder="quiet_thinker_42" maxlength="20" autocomplete="off" />
+          <div class="uname-status-icon">
+            <div class="uname-spinner"></div>
+            <svg class="uname-check-icon" viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+            <svg class="uname-cross-icon" viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="uname-status-row">
+        <div class="uname-chip checking" id="unameChipChecking"><span class="uname-dot"></span>Checking…</div>
+        <div class="uname-chip available" id="unameChipAvailable"><span class="uname-dot"></span>Available</div>
+        <div class="uname-chip taken" id="unameChipTaken"><span class="uname-dot"></span><span id="unameTakenLabel">Already taken</span></div>
+      </div>
+
+      <div class="uname-ai-panel" id="unameAiPanel">
+        <div class="uname-ai-label">⚠ Flagged by review</div>
+        <div class="uname-ai-msg" id="unameAiMsg"></div>
+        <div class="uname-suggestions" id="unameSuggestions"></div>
+      </div>
+
+      <div class="uname-hint">3-20 characters. Letters, numbers, underscores. No real names, public figures, or slurs.</div>
+
+      <div class="uname-spacer"></div>
+
+      <button class="uname-cta" id="unameContinueBtn" disabled>Continue</button>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+
+  const input = overlay.querySelector("#unameInput");
+  const shell = overlay.querySelector("#unameShell");
+  const chipChecking = overlay.querySelector("#unameChipChecking");
+  const chipAvailable = overlay.querySelector("#unameChipAvailable");
+  const chipTaken = overlay.querySelector("#unameChipTaken");
+  const takenLabel = overlay.querySelector("#unameTakenLabel");
+  const aiPanel = overlay.querySelector("#unameAiPanel");
+  const aiMsg = overlay.querySelector("#unameAiMsg");
+  const suggestionsEl = overlay.querySelector("#unameSuggestions");
+  const continueBtn = overlay.querySelector("#unameContinueBtn");
+
+  let debounceTimer;
+  let latestRequestId = 0;
+  let confirmedAvailable = "";
+
+  function clearChips() {
+    [chipChecking, chipAvailable, chipTaken].forEach((c) =>
+      c.classList.remove("show"),
+    );
+  }
+
+  function resetState() {
+    shell.className = "uname-input-shell";
+    clearChips();
+    aiPanel.classList.remove("show");
+    continueBtn.disabled = true;
+    continueBtn.classList.remove("ready");
+  }
+
+  function renderSuggestions(list) {
+    suggestionsEl.innerHTML = "";
+    list.forEach((name) => {
+      const chip = document.createElement("div");
+      chip.className = "uname-suggestion-chip";
+      chip.textContent = name;
+      chip.addEventListener("click", () => {
+        input.value = name;
+        input.dispatchEvent(new Event("input"));
+      });
+      suggestionsEl.appendChild(chip);
+    });
+  }
+
+  input.addEventListener("input", () => {
+    clearTimeout(debounceTimer);
+    const val = input.value.trim();
+    confirmedAvailable = "";
+
+    if (val.length < 3) {
+      resetState();
+      return;
+    }
+
+    shell.className = "uname-input-shell state-checking";
+    clearChips();
+    chipChecking.classList.add("show");
+    aiPanel.classList.remove("show");
+    continueBtn.disabled = true;
+    continueBtn.classList.remove("ready");
+
+    debounceTimer = setTimeout(async () => {
+      const requestId = ++latestRequestId;
+      try {
+        const res = await fetch(
+          `${API_BASE}/api/username/check?name=${encodeURIComponent(val)}`,
+          { headers: { Authorization: `Bearer ${authToken}` } },
+        );
+        const data = await res.json();
+
+        // A newer keystroke has already fired a newer request — ignore
+        // this stale response so the UI doesn't flicker backwards.
+        if (requestId !== latestRequestId) return;
+
+        if (data.available) {
+          shell.className = "uname-input-shell state-available";
+          clearChips();
+          chipAvailable.classList.add("show");
+          aiPanel.classList.remove("show");
+          continueBtn.disabled = false;
+          continueBtn.classList.add("ready");
+          confirmedAvailable = val;
+        } else if (data.reason === "blocked") {
+          shell.className = "uname-input-shell state-taken";
+          clearChips();
+          takenLabel.textContent = "Not allowed";
+          chipTaken.classList.add("show");
+          aiMsg.textContent =
+            data.message ||
+            "That name isn't allowed here — try something else.";
+          renderSuggestions(data.suggestions || []);
+          aiPanel.classList.add("show");
+        } else {
+          // taken or invalid
+          shell.className = "uname-input-shell state-taken";
+          clearChips();
+          takenLabel.textContent =
+            data.reason === "invalid" ? "Invalid" : "Already taken";
+          chipTaken.classList.add("show");
+          aiPanel.classList.remove("show");
+        }
+      } catch (err) {
+        if (requestId !== latestRequestId) return;
+        resetState();
+      }
+    }, 500);
+  });
+
+  continueBtn.addEventListener("click", async () => {
+    if (continueBtn.disabled || !confirmedAvailable) return;
+    continueBtn.disabled = true;
+    continueBtn.textContent = "Saving…";
+    try {
+      const res = await fetch(`${API_BASE}/api/username`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ username: confirmedAvailable }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        overlay.remove();
+        onComplete(confirmedAvailable);
+      } else {
+        // Someone else claimed it between check and submit — rare, but
+        // handle it plainly rather than silently failing.
+        continueBtn.textContent = "Continue";
+        input.dispatchEvent(new Event("input"));
+      }
+    } catch (err) {
+      continueBtn.textContent = "Continue";
+      continueBtn.disabled = false;
+    }
+  });
+}
+
+// ===== Phone verification onboarding (Welcome + Phone entry) =====
+// STATUS: built, tested, NOT yet wired into the live consent -> username
+// flow. There is no backend OTP endpoint yet (MSG91 pending), so calling
+// this in production would dead-end every real user at "Send code" with
+// nothing to send it to. Preview it manually — see PHONE_ONBOARDING_PREVIEW
+// below. To go live later: add one call to renderPhoneOnboarding(...) in
+// the real flow (see the comment at the bottom of this block) once the
+// backend has a real /api/phone/send-otp (or equivalent) endpoint.
+
+function renderPhoneOnboarding(onComplete) {
+  const overlay = document.createElement("div");
+  overlay.id = "phoneOnboardingOverlay";
+  overlay.className = "phone-onb-root";
+
+  overlay.innerHTML = `
+    <div class="phone-onb-step phone-onb-step-a is-active" id="phoneStepA">
+      <video class="phone-onb-video" src="/assets/onboarding/welcome.mp4" muted autoplay loop playsinline></video>
+      <div class="phone-onb-scrim"></div>
+      <div class="phone-onb-marker">
+        <div class="seg done"><div class="fill"></div></div>
+        <div class="seg"><div class="fill"></div></div>
+      </div>
+      <div class="phone-onb-content">
+        <div class="phone-onb-eyebrow phone-onb-eyebrow-sage">Before we continue</div>
+        <div class="phone-onb-headline">One more thing,<br>for everyone's safety.</div>
+        <div class="phone-onb-body">A verified number is the one thing that stops someone we've banned from just coming straight back in. Here's exactly how it's used:</div>
+        <div class="phone-onb-reasons">
+          <div class="phone-onb-reason">
+            <div class="phone-onb-reason-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+            <div>
+              <div class="phone-onb-reason-title">Stops repeat abuse</div>
+              <div class="phone-onb-reason-sub">A banned number can't just re-register in incognito mode.</div>
+            </div>
+          </div>
+          <div class="phone-onb-reason">
+            <div class="phone-onb-reason-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 015.83 1c0 2-3 2-3 4"/><circle cx="12" cy="17" r=".5" fill="currentColor"/></svg></div>
+            <div>
+              <div class="phone-onb-reason-title">Never shown to anyone</div>
+              <div class="phone-onb-reason-sub">Not to matches, not on your profile — it's not a profile field.</div>
+            </div>
+          </div>
+          <div class="phone-onb-reason">
+            <div class="phone-onb-reason-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></div>
+            <div>
+              <div class="phone-onb-reason-title">One-time check, that's it</div>
+              <div class="phone-onb-reason-sub">Used to verify you're a real person once. No calls, no spam.</div>
+            </div>
+          </div>
+        </div>
+        <div class="phone-onb-spacer"></div>
+        <div class="phone-onb-cta">
+          <button class="phone-onb-btn phone-onb-btn-sage" id="phoneToStepB">
+            Continue
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="phone-onb-step phone-onb-step-b" id="phoneStepB">
+      <video class="phone-onb-video" src="/assets/onboarding/phone-entry.mp4" muted autoplay loop playsinline></video>
+      <div class="phone-onb-scrim"></div>
+      <div class="phone-onb-back" id="phoneToStepA">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+      </div>
+      <div class="phone-onb-marker phone-onb-marker-offset">
+        <div class="seg done"><div class="fill"></div></div>
+        <div class="seg done"><div class="fill"></div></div>
+      </div>
+      <div class="phone-onb-content">
+        <div class="phone-onb-eyebrow phone-onb-eyebrow-ember">Verify your number</div>
+        <div class="phone-onb-headline">What's your<br>number?</div>
+        <div class="phone-onb-body">We'll text you a 6-digit code. Standard messaging rates may apply.</div>
+
+        <div class="phone-onb-field-row">
+          <div class="phone-onb-country">
+            <span>🇮🇳</span>
+            <span class="phone-onb-country-code">+91</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="phone-onb-chevron"><path d="M6 9l6 6 6-6"/></svg>
+          </div>
+          <div class="phone-onb-number-wrap">
+            <input type="tel" inputmode="numeric" placeholder="98765 43210" maxlength="12" id="phoneOnbInput" />
+          </div>
+        </div>
+
+        <div class="phone-onb-field-note">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
+          Encrypted in transit. Never sold, never shared.
+        </div>
+
+        <div class="phone-onb-spacer"></div>
+
+        <label class="phone-onb-terms-row" for="phoneOnbTermsCheck">
+          <input type="checkbox" id="phoneOnbTermsCheck" />
+          <span>I agree to receive a one-time verification code via SMS, and confirm I've read the <a href="/legal/terms.md" target="_blank">Terms</a> and <a href="/legal/privacy-policy.md" target="_blank">Privacy Policy</a>.</span>
+        </label>
+
+        <div class="phone-onb-cta">
+          <button class="phone-onb-btn phone-onb-btn-ember" id="phoneSendCodeBtn" disabled>Send code</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+
+  const stepA = overlay.querySelector("#phoneStepA");
+  const stepB = overlay.querySelector("#phoneStepB");
+  const phoneInput = overlay.querySelector("#phoneOnbInput");
+  const termsCheck = overlay.querySelector("#phoneOnbTermsCheck");
+  const sendBtn = overlay.querySelector("#phoneSendCodeBtn");
+
+  overlay.querySelector("#phoneToStepB").addEventListener("click", () => {
+    stepA.classList.remove("is-active");
+    stepB.classList.add("is-active");
+  });
+  overlay.querySelector("#phoneToStepA").addEventListener("click", () => {
+    stepB.classList.remove("is-active");
+    stepA.classList.add("is-active");
+  });
+
+  function updateSendBtn() {
+    const digits = phoneInput.value.replace(/\D/g, "");
+    sendBtn.disabled = digits.length < 10 || !termsCheck.checked;
+  }
+  phoneInput.addEventListener("input", updateSendBtn);
+  termsCheck.addEventListener("change", updateSendBtn);
+
+  sendBtn.addEventListener("click", () => {
+    if (sendBtn.disabled) return;
+    // NOT WIRED YET — no real OTP verification. For now (internal team
+    // testing only) this skips straight to username selection so the
+    // rest of the flow can be tested end-to-end. Swap in the real
+    // MSG91 (or equivalent) OTP widget here later, and only call
+    // completeIntro() below once verification actually succeeds.
+    if (overlay._phoneOnbCleanup) overlay._phoneOnbCleanup();
+    renderUsernamePicker(onComplete);
+  });
+
+  overlay._phoneOnbCleanup = () => overlay.remove();
+}
+
+// ----- Manual preview trigger (dev-only, does not affect real users) -----
+// Open the app with ?previewPhone appended to the URL to see this screen
+// in isolation, e.g. http://localhost:5173/?previewPhone
+// Remove this block (or leave it — it's inert for normal users) once the
+// screen is wired into the real flow for good.
+const PHONE_ONBOARDING_PREVIEW = new URLSearchParams(
+  window.location.search,
+).has("previewPhone");
+
+if (PHONE_ONBOARDING_PREVIEW) {
+  authenticate()
+    .then(() => {
+      renderPhoneOnboarding((chosenUsername) => {
+        alert(
+          `[preview] Username "${chosenUsername}" saved for real — this would continue into the real app flow.`,
+        );
+      });
+    })
+    .catch((err) => {
+      console.error("[preview] authenticate() failed:", err);
+      alert(
+        "[preview] Couldn't authenticate — check that the backend is reachable.",
+      );
+    });
+}
+
 function getDeviceId() {
   let id = localStorage.getItem("qc_device_id");
   if (!id) {
