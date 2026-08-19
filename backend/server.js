@@ -6,7 +6,17 @@ import jwt from "jsonwebtoken";
 import rateLimit from "express-rate-limit";
 import dotenv from "dotenv";
 import { pool } from "./db.js";
-import { submitThought, sweepFallback, getClusterCounts, claimCluster } from "./matching.js";
+import {
+  submitThought,
+  sweepFallback,
+  getClusterCounts,
+  claimCluster,
+} from "./matching.js";
+import {
+  hardBlockCheck,
+  classifyMessage,
+  logFlagAndCheckEscalation,
+} from "./moderation.js";
 
 dotenv.config();
 
@@ -43,11 +53,12 @@ app.post("/api/auth/device", async (req, res) => {
     `INSERT INTO users (device_id) VALUES ($1)
      ON CONFLICT (device_id) DO UPDATE SET device_id = EXCLUDED.device_id
      RETURNING id, is_banned`,
-    [deviceId]
+    [deviceId],
   );
 
   const user = rows[0];
-  if (user.is_banned) return res.status(403).json({ error: "Account suspended" });
+  if (user.is_banned)
+    return res.status(403).json({ error: "Account suspended" });
 
   // Short-lived auth token, not a raw DB id trusted from the client.
   const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET, {
@@ -73,12 +84,16 @@ app.get("/api/me", requireAuth, async (req, res) => {
   const { rows } = await pool.query(
     `SELECT username, age_confirmed_at, terms_accepted_at, privacy_accepted_at,
      college_name, verified FROM users WHERE id = $1`,
-    [req.userId]
+    [req.userId],
   );
   const u = rows[0];
   res.json({
     username: u.username,
-    consented: !!(u.age_confirmed_at && u.terms_accepted_at && u.privacy_accepted_at),
+    consented: !!(
+      u.age_confirmed_at &&
+      u.terms_accepted_at &&
+      u.privacy_accepted_at
+    ),
     collegeName: u.college_name,
     verified: u.verified,
   });
@@ -88,16 +103,19 @@ app.get("/api/me", requireAuth, async (req, res) => {
 app.post("/api/username", requireAuth, async (req, res) => {
   const { username } = req.body;
   if (!/^[a-z0-9_]{3,20}$/i.test(username || "")) {
-    return res.status(400).json({ error: "3-20 letters, numbers, underscores only" });
+    return res
+      .status(400)
+      .json({ error: "3-20 letters, numbers, underscores only" });
   }
   try {
-    await pool.query(
-      `UPDATE users SET username = $1 WHERE id = $2`,
-      [username, req.userId]
-    );
+    await pool.query(`UPDATE users SET username = $1 WHERE id = $2`, [
+      username,
+      req.userId,
+    ]);
     res.json({ ok: true, username });
   } catch (err) {
-    if (err.code === "23505") return res.status(409).json({ error: "Username taken" });
+    if (err.code === "23505")
+      return res.status(409).json({ error: "Username taken" });
     console.error(err);
     res.status(500).json({ error: "Something went wrong" });
   }
@@ -107,12 +125,14 @@ app.post("/api/username", requireAuth, async (req, res) => {
 app.post("/api/consent", requireAuth, async (req, res) => {
   const { ageConfirmed, termsAccepted, privacyAccepted } = req.body;
   if (!ageConfirmed || !termsAccepted || !privacyAccepted) {
-    return res.status(400).json({ error: "All consents are required to continue" });
+    return res
+      .status(400)
+      .json({ error: "All consents are required to continue" });
   }
   await pool.query(
     `UPDATE users SET age_confirmed_at = now(), terms_accepted_at = now(),
      privacy_accepted_at = now() WHERE id = $1`,
-    [req.userId]
+    [req.userId],
   );
   res.json({ ok: true });
 });
@@ -123,7 +143,7 @@ app.post("/api/block", requireAuth, async (req, res) => {
   await pool.query(
     `INSERT INTO blocks (blocker_id, blocked_id) VALUES ($1, $2)
      ON CONFLICT DO NOTHING`,
-    [req.userId, blockedUserId]
+    [req.userId, blockedUserId],
   );
   res.json({ ok: true });
 });
@@ -133,7 +153,7 @@ app.get("/api/blocks", requireAuth, async (req, res) => {
     `SELECT u.id, u.username FROM blocks b
      JOIN users u ON u.id = b.blocked_id
      WHERE b.blocker_id = $1 ORDER BY b.created_at DESC`,
-    [req.userId]
+    [req.userId],
   );
   res.json({ blocked: rows });
 });
@@ -141,7 +161,7 @@ app.get("/api/blocks", requireAuth, async (req, res) => {
 app.delete("/api/block/:blockedUserId", requireAuth, async (req, res) => {
   await pool.query(
     `DELETE FROM blocks WHERE blocker_id = $1 AND blocked_id = $2`,
-    [req.userId, req.params.blockedUserId]
+    [req.userId, req.params.blockedUserId],
   );
   res.json({ ok: true });
 });
@@ -151,7 +171,7 @@ app.post("/api/end-session", requireAuth, async (req, res) => {
   const { sessionId } = req.body;
   await pool.query(
     `UPDATE sessions SET ended_at = now(), end_reason = 'left' WHERE id = $1`,
-    [sessionId]
+    [sessionId],
   );
   io.to(`session:${sessionId}`).emit("sessionEnded", { reason: "left" });
   res.json({ ok: true });
@@ -177,7 +197,7 @@ app.post("/api/claim-cluster", requireAuth, async (req, res) => {
     const roomToken = jwt.sign(
       { sessionId: result.session.id, users: [req.userId, result.partnerId] },
       process.env.JWT_SECRET,
-      { expiresIn: `${process.env.SESSION_LENGTH_SECONDS || 1200}s` }
+      { expiresIn: `${process.env.SESSION_LENGTH_SECONDS || 1200}s` },
     );
 
     io.to(`waiting:${result.partnerId}`).emit("matched", {
@@ -207,13 +227,14 @@ app.post("/api/report", requireAuth, async (req, res) => {
 
     await client.query(
       `INSERT INTO reports (session_id, reporter_id, reason) VALUES ($1, $2, $3)`,
-      [sessionId, req.userId, reason]
+      [sessionId, req.userId, reason],
     );
 
-    const endReason = reason === "sexual_predatory" ? "report_severe" : "report";
+    const endReason =
+      reason === "sexual_predatory" ? "report_severe" : "report";
     await client.query(
       `UPDATE sessions SET ended_at = now(), end_reason = $1 WHERE id = $2`,
-      [endReason, sessionId]
+      [endReason, sessionId],
     );
 
     // Severe category: suspend the reported user's account pending review,
@@ -222,12 +243,15 @@ app.post("/api/report", requireAuth, async (req, res) => {
     if (reason === "sexual_predatory") {
       const { rows } = await client.query(
         `SELECT user_a_id, user_b_id FROM sessions WHERE id = $1`,
-        [sessionId]
+        [sessionId],
       );
-      const other = rows[0].user_a_id === req.userId ? rows[0].user_b_id : rows[0].user_a_id;
+      const other =
+        rows[0].user_a_id === req.userId
+          ? rows[0].user_b_id
+          : rows[0].user_a_id;
       await client.query(
         `UPDATE users SET is_banned = true, ban_reason = 'auto-suspended: pending review' WHERE id = $1`,
-        [other]
+        [other],
       );
     }
 
@@ -241,7 +265,7 @@ app.post("/api/report", requireAuth, async (req, res) => {
       if (otherId) {
         await pool.query(
           `INSERT INTO blocks (blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-          [req.userId, otherId]
+          [req.userId, otherId],
         );
       }
     } catch {
@@ -265,7 +289,7 @@ app.delete("/api/account", requireAuth, async (req, res) => {
     `UPDATE users SET deleted_at = now(), device_id = NULL, auth_identifier = NULL,
      username = 'deleted_user_' || substring(id::text, 1, 8), is_banned = true
      WHERE id = $1`,
-    [req.userId]
+    [req.userId],
   );
   res.json({ ok: true });
 });
@@ -277,7 +301,7 @@ app.get("/api/current-session", requireAuth, async (req, res) => {
     `SELECT * FROM sessions
      WHERE (user_a_id = $1 OR user_b_id = $1) AND ended_at IS NULL
      ORDER BY started_at DESC LIMIT 1`,
-    [req.userId]
+    [req.userId],
   );
   if (rows.length === 0) return res.json({ matched: false });
 
@@ -285,9 +309,14 @@ app.get("/api/current-session", requireAuth, async (req, res) => {
   const roomToken = jwt.sign(
     { sessionId: session.id, users: [session.user_a_id, session.user_b_id] },
     process.env.JWT_SECRET,
-    { expiresIn: `${process.env.SESSION_LENGTH_SECONDS || 1200}s` }
+    { expiresIn: `${process.env.SESSION_LENGTH_SECONDS || 1200}s` },
   );
-  res.json({ matched: true, sessionId: session.id, icebreaker: session.icebreaker, roomToken });
+  res.json({
+    matched: true,
+    sessionId: session.id,
+    icebreaker: session.icebreaker,
+    roomToken,
+  });
 });
 
 // --- Cancel a pending wait — user gave up, remove them from the pool
@@ -295,7 +324,7 @@ app.get("/api/current-session", requireAuth, async (req, res) => {
 app.post("/api/cancel-wait", requireAuth, async (req, res) => {
   await pool.query(
     `DELETE FROM waiting_pool WHERE user_id = $1 AND matched = false`,
-    [req.userId]
+    [req.userId],
   );
   res.json({ ok: true });
 });
@@ -310,14 +339,23 @@ app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
   const { rows: consentRows } = await pool.query(
     `SELECT age_confirmed_at, terms_accepted_at, privacy_accepted_at, username
      FROM users WHERE id = $1`,
-    [req.userId]
+    [req.userId],
   );
   const u = consentRows[0];
-  if (!u?.age_confirmed_at || !u?.terms_accepted_at || !u?.privacy_accepted_at) {
-    return res.status(403).json({ error: "Consent required before matching", code: "CONSENT_REQUIRED" });
+  if (
+    !u?.age_confirmed_at ||
+    !u?.terms_accepted_at ||
+    !u?.privacy_accepted_at
+  ) {
+    return res.status(403).json({
+      error: "Consent required before matching",
+      code: "CONSENT_REQUIRED",
+    });
   }
   if (!u?.username) {
-    return res.status(403).json({ error: "Pick a username first", code: "USERNAME_REQUIRED" });
+    return res
+      .status(403)
+      .json({ error: "Pick a username first", code: "USERNAME_REQUIRED" });
   }
 
   try {
@@ -329,7 +367,7 @@ app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
       const roomToken = jwt.sign(
         { sessionId: result.session.id, users: [req.userId, result.partnerId] },
         process.env.JWT_SECRET,
-        { expiresIn: `${process.env.SESSION_LENGTH_SECONDS || 1200}s` }
+        { expiresIn: `${process.env.SESSION_LENGTH_SECONDS || 1200}s` },
       );
 
       io.to(`waiting:${result.partnerId}`).emit("matched", {
@@ -358,16 +396,17 @@ io.on("connection", (socket) => {
   socket.on("waitForMatch", async (userId) => {
     socket.join(`waiting:${userId}`);
     socket.data.userId = userId;
-    await pool.query(`UPDATE users SET is_online = true, last_seen_at = now() WHERE id = $1`, [
-      userId,
-    ]);
+    await pool.query(
+      `UPDATE users SET is_online = true, last_seen_at = now() WHERE id = $1`,
+      [userId],
+    );
   });
 
   socket.on("disconnect", async () => {
     if (!socket.data.userId) return;
     await pool.query(
       `UPDATE users SET is_online = false, last_seen_at = now() WHERE id = $1`,
-      [socket.data.userId]
+      [socket.data.userId],
     );
     if (socket.data.sessionId) {
       io.to(`session:${socket.data.sessionId}`).emit("partnerOffline", {
@@ -387,18 +426,71 @@ io.on("connection", (socket) => {
     }
   });
 
-  socket.on("chatMessage", ({ roomToken, text }) => {
+  socket.on("chatMessage", async ({ roomToken, text }) => {
     try {
       const payload = jwt.verify(roomToken, process.env.JWT_SECRET);
-      // TODO: run `text` through moderation check here before broadcasting
-      // (Section 9 — content moderation pass, flag + auto-terminate on
-      // serious violations). Never trust or broadcast unmoderated text
-      // once you wire that in.
+
+      // Tier 1 — instant, blocks before it ever broadcasts.
+      if (hardBlockCheck(text)) {
+        socket.emit("messageBlocked", {
+          reason:
+            "This message can't be sent — it may contain explicit content or a phone number.",
+        });
+        return;
+      }
+
+      // Broadcast immediately — chat stays fast, moderation runs alongside.
       io.to(`session:${payload.sessionId}`).emit("chatMessage", {
         text,
         from: socket.id,
         at: Date.now(),
       });
+
+      // Tier 2 — async, never delays delivery.
+      const userId = socket.data.userId;
+      const result = await classifyMessage(text);
+
+      if (result.level === "severe") {
+        await pool.query(
+          `UPDATE sessions SET ended_at = now(), end_reason = 'moderation_severe' WHERE id = $1`,
+          [payload.sessionId],
+        );
+        if (userId) {
+          await pool.query(
+            `UPDATE users SET is_banned = true, ban_reason = 'auto-suspended: severe content' WHERE id = $1`,
+            [userId],
+          );
+          await logFlagAndCheckEscalation(
+            userId,
+            payload.sessionId,
+            text,
+            "severe",
+          );
+        }
+        io.to(`session:${payload.sessionId}`).emit("sessionEnded", {
+          reason: "This conversation was ended for safety reasons.",
+        });
+      } else if (result.level === "flag" && userId) {
+        const escalated = await logFlagAndCheckEscalation(
+          userId,
+          payload.sessionId,
+          text,
+          "flag",
+        );
+        // Soft nudge — visible only to the sender, never the other person.
+        socket.emit("messageSoftFlagged", {
+          note: "This message might come across the wrong way — worth a second look.",
+        });
+        if (escalated) {
+          await pool.query(
+            `UPDATE sessions SET ended_at = now(), end_reason = 'moderation_pattern' WHERE id = $1`,
+            [payload.sessionId],
+          );
+          io.to(`session:${payload.sessionId}`).emit("sessionEnded", {
+            reason: "This conversation was ended for safety reasons.",
+          });
+        }
+      }
     } catch {
       socket.emit("error", { message: "Invalid room token" });
     }
@@ -414,7 +506,7 @@ setInterval(async () => {
       const roomToken = jwt.sign(
         { sessionId: session.id, users: [userA, userB] },
         process.env.JWT_SECRET,
-        { expiresIn: `${process.env.SESSION_LENGTH_SECONDS || 1200}s` }
+        { expiresIn: `${process.env.SESSION_LENGTH_SECONDS || 1200}s` },
       );
       io.to(`waiting:${userA}`).emit("matched", {
         sessionId: session.id,

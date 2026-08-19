@@ -281,3 +281,26 @@ html, body {
   color: var(--teal-dark);
   cursor: pointer;
 }
+
+.soft-flag-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 6px 12px;
+  margin-top: 8px;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.soft-flag-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #C0392B;
+  flex-shrink: 0;
+}

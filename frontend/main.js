@@ -396,7 +396,10 @@ async function loadClusters() {
 async function tapCluster(emotion) {
   const res = await fetch(`${API_BASE}/api/claim-cluster`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${authToken}`,
+    },
     body: JSON.stringify({ emotion }),
   });
   const data = await res.json();
@@ -473,6 +476,20 @@ function enterRoom(roomToken, icebreaker, sessionId) {
   startTimer();
 }
 
+function showSoftFlag(note) {
+  const existing = document.getElementById("softFlagChip");
+  if (existing) existing.remove();
+
+  const chip = document.createElement("div");
+  chip.id = "softFlagChip";
+  chip.className = "soft-flag-chip";
+  chip.innerHTML = `<span class="soft-flag-dot"></span> ${escapeHtml(note)}`;
+  chip.addEventListener("click", () => chip.remove());
+
+  const messages = document.getElementById("messages");
+  if (messages) messages.parentElement.appendChild(chip);
+}
+
 function startTimer() {
   const timerEl = document.getElementById("timer");
   const tick = () => {
@@ -529,6 +546,14 @@ async function init() {
   socket.on("sessionEnded", () => {
     alert("This conversation has ended.");
     renderInputScreen();
+  });
+
+  socket.on("messageBlocked", (data) => {
+    alert(data.reason);
+  });
+
+  socket.on("messageSoftFlagged", (data) => {
+    showSoftFlag(data.note);
   });
 
   // Route to the right starting screen based on what's already done —
