@@ -11,6 +11,199 @@ let currentRoomToken;
 let currentSessionId;
 let sessionEndAt;
 
+// ===== Intro / onboarding video slider =====
+// Shown once per device before the existing auth/consent flow. Renders as a
+// fixed full-screen overlay on document.body (NOT inside #app), so it never
+// touches #app's padding/max-width rules or any existing screen logic below.
+const INTRO_SLIDES = [
+  {
+    video: "/assets/intro/slide1.mp4",
+    eyebrow: "Who we are — 01",
+    headline: "Not your face.<br>Just your mind.",
+    sub: "No profiles, no photos — nothing to filter or fake. Just what you're actually thinking.",
+  },
+  {
+    video: "/assets/intro/slide2.mp4",
+    eyebrow: "Who we are — 02",
+    headline: "Say it.<br>Get matched.",
+    sub: "The moment someone's thinking something close to yours, you're connected — in real time.",
+  },
+  {
+    video: "/assets/intro/slide3.mp4",
+    eyebrow: "Who we are — 03",
+    headline: "Talk free.<br>Leave nothing behind.",
+    sub: "Anonymous and moderated. When the chat ends, it's gone — nothing saved, nothing traced back.",
+  },
+];
+
+const INTRO_SEEN_KEY = "qc_seen_intro";
+const INTRO_SLIDE_DURATION = 4500; // ms, matches the dot progress animation
+
+function hasSeenIntro() {
+  return localStorage.getItem(INTRO_SEEN_KEY) === "1";
+}
+
+function renderIntro(onComplete) {
+  const overlay = document.createElement("div");
+  overlay.id = "introOverlay";
+  overlay.className = "intro-root";
+
+  overlay.innerHTML = `
+    <div class="intro-progress" id="introProgress">
+      ${INTRO_SLIDES.map((_, i) => `<div class="intro-dot${i === 0 ? " active" : ""}" data-i="${i}"><div class="intro-dot-fill"></div></div>`).join("")}
+    </div>
+    ${INTRO_SLIDES.map(
+      (slide, i) => `
+      <div class="intro-slide${i === 0 ? " is-active" : ""}" data-slide="${i}">
+        <video class="intro-video" src="${slide.video}" muted autoplay loop playsinline></video>
+        <div class="intro-scrim"></div>
+        <div class="intro-copy">
+          <div class="intro-eyebrow">${escapeHtml(slide.eyebrow)}</div>
+          <div class="intro-headline">${slide.headline}</div>
+          <div class="intro-sub">${escapeHtml(slide.sub)}</div>
+        </div>
+      </div>
+    `,
+    ).join("")}
+    <div class="intro-slide-track" id="introSlideTrack">
+      <div class="intro-slide-fill" id="introSlideFill"></div>
+      <div class="intro-slide-label" id="introSlideLabel">Slide to get started</div>
+      <div class="intro-slide-thumb" id="introSlideThumb">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#0b0d12" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 6l6 6-6 6"/>
+        </svg>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+  setupIntroAutoAdvance(overlay);
+  setupSlideToConnect(overlay, () => completeIntro(overlay, onComplete));
+}
+
+function setupIntroAutoAdvance(overlay) {
+  const slides = overlay.querySelectorAll(".intro-slide");
+  const dots = overlay.querySelectorAll(".intro-dot");
+  let current = 0;
+  let timer;
+
+  function goTo(i) {
+    slides[current].classList.remove("is-active");
+    dots[current].classList.remove("active");
+    dots[current].classList.add("done");
+    current = i % slides.length;
+    slides[current].classList.add("is-active");
+    dots.forEach((d, idx) => {
+      d.classList.remove("active", "done");
+      if (idx < current) d.classList.add("done");
+      if (idx === current) d.classList.add("active");
+    });
+  }
+
+  function start() {
+    clearInterval(timer);
+    timer = setInterval(() => goTo(current + 1), INTRO_SLIDE_DURATION);
+  }
+  start();
+
+  dots.forEach((d, i) => {
+    d.addEventListener("click", () => {
+      clearInterval(timer);
+      goTo(i);
+      start();
+    });
+  });
+
+  // Exposed so setupSlideToConnect can stop auto-advance once the user
+  // starts dragging, and resume it if they let go early.
+  overlay._introTimerControl = { start, stop: () => clearInterval(timer) };
+}
+
+function setupSlideToConnect(overlay, onDragComplete) {
+  const track = overlay.querySelector("#introSlideTrack");
+  const thumb = overlay.querySelector("#introSlideThumb");
+  const fill = overlay.querySelector("#introSlideFill");
+  const label = overlay.querySelector("#introSlideLabel");
+
+  let dragging = false;
+  let startX = 0;
+  let thumbStartX = 0;
+  let maxX = 0;
+  let done = false;
+
+  function bounds() {
+    maxX = track.clientWidth - thumb.offsetWidth - 8;
+  }
+  bounds();
+  window.addEventListener("resize", bounds);
+
+  function onDown(e) {
+    if (done) return;
+    dragging = true;
+    if (overlay._introTimerControl) overlay._introTimerControl.stop();
+    thumb.classList.add("dragging");
+    startX = e.touches ? e.touches[0].clientX : e.clientX;
+    thumbStartX = thumb.offsetLeft;
+  }
+
+  function onMove(e) {
+    if (!dragging || done) return;
+    const x = e.touches ? e.touches[0].clientX : e.clientX;
+    const delta = x - startX;
+    const newX = Math.min(Math.max(thumbStartX + delta, 4), maxX);
+    thumb.style.transform = `translateX(${newX - 4}px)`;
+    fill.style.width = `${newX + thumb.offsetWidth}px`;
+    label.style.opacity = String(1 - newX / maxX);
+    if (newX >= maxX - 2) {
+      done = true;
+      label.textContent = "Opening…";
+      onDragComplete();
+    }
+  }
+
+  function onUp() {
+    if (!dragging || done) return;
+    dragging = false;
+    thumb.classList.remove("dragging");
+    const currentX =
+      thumb.getBoundingClientRect().left - track.getBoundingClientRect().left;
+    if (currentX < maxX - 2) {
+      thumb.style.transition = "transform 300ms ease";
+      thumb.style.transform = "translateX(0px)";
+      fill.style.transition = "width 300ms ease";
+      fill.style.width = "56px";
+      label.style.transition = "opacity 300ms ease";
+      label.style.opacity = "1";
+      setTimeout(() => {
+        thumb.style.transition = "";
+        fill.style.transition = "";
+        label.style.transition = "";
+      }, 300);
+      if (overlay._introTimerControl) overlay._introTimerControl.start();
+    }
+  }
+
+  thumb.addEventListener("pointerdown", onDown);
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+
+  // Store cleanup refs so completeIntro() can detach these before the
+  // overlay is removed from the DOM.
+  overlay._introDragCleanup = () => {
+    window.removeEventListener("resize", bounds);
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+  };
+}
+
+function completeIntro(overlay, onComplete) {
+  if (overlay._introTimerControl) overlay._introTimerControl.stop();
+  if (overlay._introDragCleanup) overlay._introDragCleanup();
+  localStorage.setItem(INTRO_SEEN_KEY, "1");
+  overlay.remove();
+  onComplete();
+}
+
 function getDeviceId() {
   let id = localStorage.getItem("qc_device_id");
   if (!id) {
@@ -585,7 +778,15 @@ async function init() {
   }
 }
 
-init().catch((err) => {
-  console.error(err);
-  app.innerHTML = `<div class="screen center-column">Couldn't connect. Check your network and reload.</div>`;
-});
+function startApp() {
+  init().catch((err) => {
+    console.error(err);
+    app.innerHTML = `<div class="screen center-column">Couldn't connect. Check your network and reload.</div>`;
+  });
+}
+
+if (hasSeenIntro()) {
+  startApp();
+} else {
+  renderIntro(startApp);
+}

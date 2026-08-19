@@ -304,3 +304,198 @@ html, body {
   background: #C0392B;
   flex-shrink: 0;
 }
+
+/* ===== Intro / onboarding video slider =====
+   Deliberately its own visual language (dark, editorial) distinct from the
+   teal/cream app UI above — this is a one-time landing moment, not a screen
+   inside the app shell. Namespaced with --intro- prefixes so nothing here
+   collides with the :root vars used everywhere else. */
+
+:root {
+  --intro-ink-900: #0b0d12;
+  --intro-paper: #f2ede4;
+  --intro-paper-dim: rgba(242, 237, 228, 0.72);
+  --intro-ember: #e8734a;
+  --intro-ember-dim: rgba(232, 115, 74, 0.35);
+  --intro-line: rgba(242, 237, 228, 0.18);
+}
+
+.intro-root {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  max-width: 480px;
+  margin: 0 auto;
+  overflow: hidden;
+  background: var(--intro-ink-900);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.intro-slide {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 900ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.intro-slide.is-active {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.intro-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.intro-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(11, 13, 18, 0.15) 0%,
+    rgba(11, 13, 18, 0.05) 35%,
+    rgba(11, 13, 18, 0.55) 68%,
+    rgba(11, 13, 18, 0.94) 100%
+  );
+}
+
+.intro-progress {
+  position: absolute;
+  top: 24px;
+  left: 24px;
+  right: 24px;
+  display: flex;
+  gap: 6px;
+  z-index: 6;
+}
+.intro-dot {
+  flex: 1;
+  height: 2.5px;
+  background: rgba(242, 237, 228, 0.22);
+  border-radius: 2px;
+  overflow: hidden;
+  cursor: pointer;
+}
+.intro-dot-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--intro-paper);
+  border-radius: 2px;
+}
+.intro-dot.done .intro-dot-fill {
+  width: 100%;
+}
+.intro-dot.active .intro-dot-fill {
+  width: 100%;
+  animation: introFillProgress 4.5s linear forwards;
+}
+@keyframes introFillProgress {
+  from { width: 0%; }
+  to { width: 100%; }
+}
+
+.intro-copy {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: 130px;
+  z-index: 6;
+}
+.intro-eyebrow {
+  font-family: "SF Mono", "JetBrains Mono", monospace;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--intro-ember);
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.intro-eyebrow::before {
+  content: "";
+  width: 14px;
+  height: 1px;
+  background: var(--intro-ember);
+}
+.intro-headline {
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-weight: 500;
+  font-size: 30px;
+  line-height: 1.18;
+  color: var(--intro-paper);
+  margin-bottom: 14px;
+  letter-spacing: -0.01em;
+}
+.intro-sub {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--intro-paper-dim);
+  max-width: 290px;
+}
+
+.intro-slide-track {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: 32px;
+  height: 58px;
+  border-radius: 100px;
+  background: rgba(242, 237, 228, 0.06);
+  border: 1px solid var(--intro-line);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  z-index: 7;
+  overflow: hidden;
+}
+.intro-slide-label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-family: "SF Mono", "JetBrains Mono", monospace;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--intro-paper-dim);
+  pointer-events: none;
+}
+.intro-slide-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 56px;
+  background: linear-gradient(90deg, transparent, var(--intro-ember-dim));
+  border-radius: 100px;
+  pointer-events: none;
+}
+.intro-slide-thumb {
+  position: relative;
+  width: 50px;
+  height: 50px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--intro-ember);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  z-index: 2;
+  box-shadow: 0 4px 14px rgba(232, 115, 74, 0.4);
+  touch-action: none;
+}
+.intro-slide-thumb svg {
+  width: 18px;
+  height: 18px;
+}
+.intro-slide-thumb.dragging {
+  cursor: grabbing;
+}
