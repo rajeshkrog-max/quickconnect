@@ -1434,3 +1434,264 @@ html, body {
   color: #fff;
   box-shadow: 0 12px 28px -8px rgba(255, 112, 67, 0.45);
 }
+
+/* ===== Waiting / matching screen (search state + no-match/cluster state) =====
+   Same treatment as the input screen: renders inside #app, reuses the
+   --inp-* color variables already defined above, all new class names
+   are wait-* prefixed so nothing collides with any other screen. */
+
+.wait-root {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--inp-cream);
+  margin: -24px -20px 16px;
+  padding: 24px 20px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.wait-mesh {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.wait-blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(60px);
+  opacity: 0.5;
+}
+.wait-blob-1 {
+  width: 230px;
+  height: 230px;
+  top: -75px;
+  right: -55px;
+  background: var(--inp-lavender);
+  animation: waitFloat1 20s ease-in-out infinite;
+}
+.wait-blob-2 {
+  width: 200px;
+  height: 200px;
+  bottom: 70px;
+  left: -65px;
+  background: var(--inp-coral);
+  animation: waitFloat2 18s ease-in-out infinite;
+}
+.wait-blob-3 {
+  width: 170px;
+  height: 170px;
+  bottom: -75px;
+  right: 25px;
+  background: var(--inp-teal-bright);
+  opacity: 0.3;
+  animation: waitFloat3 22s ease-in-out infinite;
+}
+@keyframes waitFloat1 {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(-22px, 28px); }
+}
+@keyframes waitFloat2 {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(18px, -22px); }
+}
+@keyframes waitFloat3 {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(-14px, -18px); }
+}
+
+.wait-content {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+/* ----- Active search state ----- */
+.wait-orb-wrap {
+  position: relative;
+  width: 130px;
+  height: 130px;
+  margin-bottom: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.wait-orb-ring {
+  position: absolute;
+  border-radius: 50%;
+  border: 1.5px solid rgba(15, 110, 86, 0.25);
+  animation: waitRingExpand 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.wait-orb-ring:nth-child(2) { animation-delay: 0.65s; }
+.wait-orb-ring:nth-child(3) { animation-delay: 1.3s; }
+@keyframes waitRingExpand {
+  0% { width: 38px; height: 38px; opacity: 0.9; border-color: rgba(15, 110, 86, 0.4); }
+  100% { width: 130px; height: 130px; opacity: 0; border-color: rgba(167, 139, 250, 0.1); }
+}
+.wait-orb-core {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  z-index: 2;
+  background: linear-gradient(135deg, var(--inp-coral), var(--inp-teal-bright));
+  box-shadow: 0 8px 24px -6px rgba(255, 138, 101, 0.5);
+  animation: waitOrbPulse 2.2s ease-in-out infinite;
+}
+@keyframes waitOrbPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.08); }
+}
+
+.wait-headline {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--inp-ink);
+  margin-bottom: 8px;
+}
+.wait-sub {
+  font-size: 13px;
+  color: var(--inp-ink-soft);
+  line-height: 1.6;
+  max-width: 250px;
+  margin-bottom: 22px;
+}
+
+.wait-elapsed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  border-radius: 100px;
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid var(--inp-line);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--inp-ink-faint);
+  margin-bottom: 26px;
+}
+.wait-elapsed-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--inp-coral);
+  animation: waitBlink 1.4s ease infinite;
+}
+@keyframes waitBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+.wait-stop-link {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--inp-ink-faint);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  background: none;
+  border: none;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+/* ----- No-match + cluster state ----- */
+.wait-nomatch-content {
+  align-items: stretch;
+  text-align: left;
+  justify-content: flex-start;
+}
+.wait-nomatch-header {
+  text-align: center;
+  padding-top: 12px;
+  margin-bottom: 26px;
+}
+.wait-nomatch-emoji { font-size: 32px; margin-bottom: 10px; }
+.wait-nomatch-title { font-size: 18px; font-weight: 700; color: var(--inp-ink); margin-bottom: 6px; }
+.wait-nomatch-sub {
+  font-size: 12.5px;
+  color: var(--inp-ink-soft);
+  line-height: 1.55;
+  max-width: 260px;
+  margin: 0 auto;
+}
+
+.wait-cluster-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--inp-ink-faint);
+  margin-bottom: 12px;
+}
+.wait-cluster-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+.wait-cluster-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 15px 16px;
+  border-radius: 16px;
+  background: var(--inp-white);
+  border: 1px solid var(--inp-line);
+  cursor: pointer;
+  transition: border-color 200ms ease, box-shadow 200ms ease, transform 150ms ease;
+}
+.wait-cluster-chip:active { transform: scale(0.98); }
+.wait-cluster-chip:hover {
+  border-color: rgba(15, 110, 86, 0.3);
+  box-shadow: 0 6px 18px -8px rgba(15, 110, 86, 0.2);
+}
+.wait-cluster-left { display: flex; align-items: center; gap: 10px; }
+.wait-cluster-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--inp-coral), var(--inp-lavender));
+  flex-shrink: 0;
+}
+.wait-cluster-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--inp-ink);
+  text-transform: capitalize;
+}
+.wait-cluster-words {
+  font-size: 11px;
+  color: var(--inp-ink-faint);
+  margin-top: 2px;
+}
+.wait-cluster-count {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--inp-teal);
+  background: var(--inp-teal-soft);
+  padding: 4px 10px;
+  border-radius: 100px;
+  flex-shrink: 0;
+}
+.wait-cluster-empty {
+  font-size: 12.5px;
+  color: var(--inp-ink-faint);
+  text-align: center;
+  padding: 20px 0;
+}
+
+.wait-spacer { flex: 1 1 auto; min-height: 8px; }
+
+.wait-retry-btn {
+  background: linear-gradient(100deg, var(--inp-coral), #ff7043 45%, var(--inp-teal-bright));
+  color: #fff;
+  box-shadow: 0 12px 28px -8px rgba(255, 112, 67, 0.45);
+  width: 100%;
+}

@@ -891,20 +891,43 @@ async function submitThought(text) {
 
 let waitingPollInterval;
 let waitingTimeoutId;
+let waitingElapsedInterval;
 
 function renderWaitingScreen() {
   app.innerHTML = `
-    <div class="screen center-column">
-      <div class="spinner"></div>
-      <div style="font-weight:500">Looking for your match</div>
-      <div class="waiting-sub">Hang tight — this usually takes a few seconds</div>
-      <div id="cancelWaitBtn" class="cancel-link">Stop searching</div>
+    <div class="wait-root">
+      <div class="wait-mesh">
+        <div class="wait-blob wait-blob-1"></div>
+        <div class="wait-blob wait-blob-2"></div>
+        <div class="wait-blob wait-blob-3"></div>
+      </div>
+      <div class="wait-content">
+        <div class="wait-orb-wrap">
+          <div class="wait-orb-ring"></div>
+          <div class="wait-orb-ring"></div>
+          <div class="wait-orb-ring"></div>
+          <div class="wait-orb-core"></div>
+        </div>
+        <div class="wait-headline">Looking for your match</div>
+        <div class="wait-sub">Someone thinking something close to yours is out there. This usually takes just a few seconds.</div>
+        <div class="wait-elapsed-pill"><span class="wait-elapsed-dot"></span><span id="waitElapsedText">Searching · 0s</span></div>
+        <button class="wait-stop-link" id="cancelWaitBtn">Stop searching</button>
+      </div>
     </div>
   `;
 
   document
     .getElementById("cancelWaitBtn")
     .addEventListener("click", cancelWaiting);
+
+  // Cosmetic elapsed-time counter only — purely visual, does not affect
+  // matching, polling, or the timeout below in any way.
+  let waitSeconds = 0;
+  const elapsedEl = document.getElementById("waitElapsedText");
+  waitingElapsedInterval = setInterval(() => {
+    waitSeconds++;
+    if (elapsedEl) elapsedEl.textContent = `Searching · ${waitSeconds}s`;
+  }, 1000);
 
   // Safety net: if the live socket "matched" event gets missed (common
   // on mobile — screen lock, backgrounded tab, network switch), poll
@@ -930,6 +953,7 @@ function renderWaitingScreen() {
 function clearWaitingTimers() {
   if (waitingPollInterval) clearInterval(waitingPollInterval);
   if (waitingTimeoutId) clearTimeout(waitingTimeoutId);
+  if (waitingElapsedInterval) clearInterval(waitingElapsedInterval);
 }
 
 async function cancelWaiting() {
@@ -944,12 +968,23 @@ async function cancelWaiting() {
 async function renderNoMatchScreen() {
   clearWaitingTimers();
   app.innerHTML = `
-    <div class="screen center-column">
-      <div style="font-size:32px">😅</div>
-      <div style="font-weight:500;font-size:16px">Uh oh — no match yet</div>
-      <div class="waiting-sub">Not many people thinking the same thing right now.</div>
-      <div id="clusterChips" class="cluster-chips"></div>
-      <button class="btn-primary" id="retryBtn" style="margin-top:16px;width:auto;padding:12px 28px">Try again</button>
+    <div class="wait-root">
+      <div class="wait-mesh">
+        <div class="wait-blob wait-blob-1"></div>
+        <div class="wait-blob wait-blob-2"></div>
+        <div class="wait-blob wait-blob-3"></div>
+      </div>
+      <div class="wait-content wait-nomatch-content">
+        <div class="wait-nomatch-header">
+          <div class="wait-nomatch-emoji">👀</div>
+          <div class="wait-nomatch-title">No exact match yet</div>
+          <div class="wait-nomatch-sub">But a few people nearby might be thinking something close. Jump in?</div>
+        </div>
+        <div class="wait-cluster-label">Live right now</div>
+        <div id="clusterChips" class="wait-cluster-list"></div>
+        <div class="wait-spacer"></div>
+        <button class="btn-primary wait-retry-btn" id="retryBtn">Try again</button>
+      </div>
     </div>
   `;
   document.getElementById("retryBtn").addEventListener("click", async () => {
@@ -971,18 +1006,24 @@ async function loadClusters() {
   const data = await res.json();
 
   if (!data.clusters || data.clusters.length === 0) {
-    container.innerHTML = `<div class="waiting-sub">No one else waiting right now</div>`;
+    container.innerHTML = `<div class="wait-cluster-empty">No one else waiting right now</div>`;
     return;
   }
 
   container.innerHTML = "";
   data.clusters.forEach((c) => {
     const chip = document.createElement("div");
-    chip.className = "cluster-chip";
+    chip.className = "wait-cluster-chip";
     const words = c.topWords.length ? c.topWords.join(", ") : "";
     chip.innerHTML = `
-      <span class="chip-title">${escapeHtml(c.emotion)} (${c.count})</span>
-      <span class="chip-sub">${escapeHtml(words)}</span>
+      <div class="wait-cluster-left">
+        <span class="wait-cluster-swatch"></span>
+        <div>
+          <div class="wait-cluster-name">${escapeHtml(c.emotion)}</div>
+          ${words ? `<div class="wait-cluster-words">${escapeHtml(words)}</div>` : ""}
+        </div>
+      </div>
+      <span class="wait-cluster-count">${c.count} waiting</span>
     `;
     chip.addEventListener("click", () => tapCluster(c.emotion));
     container.appendChild(chip);
