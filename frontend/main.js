@@ -765,30 +765,77 @@ async function renderSettings() {
 
 function renderInputScreen() {
   app.innerHTML = `
-    <div class="screen">
-      <div class="top-bar">
-        <span></span>
-        <span id="settingsIcon" class="settings-icon">
+    <div class="inp-root">
+      <div class="inp-mesh">
+        <div class="inp-blob inp-blob-1"></div>
+        <div class="inp-blob inp-blob-2"></div>
+        <div class="inp-blob inp-blob-3"></div>
+      </div>
+
+      <div class="inp-content">
+        <div class="inp-topbar">
+          <div class="inp-live-pill"><span class="inp-live-dot"></span>Anonymous &amp; live</div>
+          <span id="settingsIcon" class="inp-settings-btn">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"></path>
           </svg>
-        </span>
-      </div>
-      <div class="center-column" style="flex:1">
-        <div class="dot"></div>
-        <div class="prompt">What's on<br/>your mind?</div>
-        <div class="input-card">
-          <textarea id="thoughtInput" rows="2" maxlength="280"
-            placeholder="thinking about ice cream"></textarea>
+          </span>
+        </div>
+
+        <div class="inp-prompt-zone">
+          <div class="inp-brand-mark">QuickConnect</div>
+          <div class="inp-headline">What's on your mind?</div>
+          <div class="inp-subline">Let's find who's <span class="inp-accent">thinking the same</span>.</div>
+
+          <div class="inp-input-shell" id="inpShell">
+            <div class="inp-input-inner">
+              <textarea id="thoughtInput" rows="2" maxlength="280"
+                placeholder="thinking about how nobody actually reads terms and conditions..."></textarea>
+              <div class="inp-input-footer">
+                <div class="inp-mood-chip" id="inpMoodChip"><span class="inp-dot"></span><span id="inpMoodLabel">curiosity</span></div>
+                <div class="inp-char-count" id="inpCharCount">0 / 280</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="inp-hint">Someone thinking something close to this gets matched with you in seconds.</div>
         </div>
       </div>
     </div>
-    <button class="btn-primary" id="sendBtn">Send it out</button>
+    <button class="btn-primary inp-send-btn" id="sendBtn">Send it out</button>
   `;
 
   const btn = document.getElementById("sendBtn");
   const input = document.getElementById("thoughtInput");
+  const shell = document.getElementById("inpShell");
+  const charCount = document.getElementById("inpCharCount");
+  const moodChip = document.getElementById("inpMoodChip");
+  const moodLabel = document.getElementById("inpMoodLabel");
+
+  // ----- Cosmetic-only additions below. None of this touches submit logic. -----
+  input.addEventListener("focus", () => shell.classList.add("is-focused"));
+  input.addEventListener("blur", () => shell.classList.remove("is-focused"));
+
+  input.addEventListener("input", () => {
+    const len = input.value.length;
+    charCount.textContent = `${len} / 280`;
+    charCount.classList.toggle("near-limit", len > 250);
+
+    if (len >= 3) {
+      // Reuses the SAME classify() used at submit time below — this chip
+      // is a live preview of the real classification, not a separate
+      // reimplementation, so it never shows something different from
+      // what actually gets sent to matching.
+      const { emotion } = classify(input.value);
+      moodLabel.textContent = emotion;
+      moodChip.classList.add("show");
+    } else {
+      moodChip.classList.remove("show");
+    }
+
+    btn.classList.toggle("ready", len >= 3);
+  });
 
   btn.addEventListener("click", async () => {
     const text = input.value.trim();

@@ -1140,3 +1140,297 @@ html, body {
   opacity: 0.35;
   cursor: not-allowed;
 }
+
+/* ===== Main input screen — light, soothing, colorful gradient mesh =====
+   Renders INSIDE #app (not a fixed body overlay like onboarding), so it
+   respects #app's existing 480px max-width/padding/background. New,
+   self-contained class names (inp-*) — nothing here touches .screen,
+   .btn-primary, .top-bar, or any class other screens still use. */
+
+:root {
+  --inp-cream: #faf7f2;
+  --inp-white: #ffffff;
+  --inp-ink: #20242b;
+  --inp-ink-soft: #5b6270;
+  --inp-ink-faint: #9aa0ab;
+  --inp-coral: #ff8a65;
+  --inp-teal: #0f6e56;
+  --inp-teal-bright: #1a9c7a;
+  --inp-teal-soft: rgba(15, 110, 86, 0.1);
+  --inp-lavender: #a78bfa;
+  --inp-line: rgba(32, 36, 43, 0.08);
+  --inp-line-strong: rgba(32, 36, 43, 0.14);
+}
+
+.inp-root {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--inp-cream);
+  margin: -24px -20px 16px;
+  padding: 24px 20px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.inp-mesh {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.inp-blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(60px);
+  opacity: 0.5;
+}
+.inp-blob-1 {
+  width: 220px;
+  height: 220px;
+  top: -70px;
+  left: -50px;
+  background: var(--inp-coral);
+  animation: inpFloat1 18s ease-in-out infinite;
+}
+.inp-blob-2 {
+  width: 190px;
+  height: 190px;
+  bottom: 40px;
+  right: -60px;
+  background: var(--inp-lavender);
+  animation: inpFloat2 22s ease-in-out infinite;
+}
+.inp-blob-3 {
+  width: 170px;
+  height: 170px;
+  bottom: -70px;
+  left: 10px;
+  background: var(--inp-teal-bright);
+  opacity: 0.32;
+  animation: inpFloat3 20s ease-in-out infinite;
+}
+@keyframes inpFloat1 {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(24px, 32px); }
+}
+@keyframes inpFloat2 {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(-20px, -24px); }
+}
+@keyframes inpFloat3 {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(16px, -20px); }
+}
+
+.inp-content {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.inp-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.inp-live-pill {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  border-radius: 100px;
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid var(--inp-line);
+  backdrop-filter: blur(10px);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--inp-teal);
+  box-shadow: 0 4px 14px -6px rgba(15, 110, 86, 0.15);
+}
+.inp-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--inp-teal-bright);
+  box-shadow: 0 0 0 0 rgba(26, 156, 122, 0.5);
+  animation: inpPulseDot 2.2s ease-out infinite;
+}
+@keyframes inpPulseDot {
+  0% { box-shadow: 0 0 0 0 rgba(26, 156, 122, 0.45); }
+  70% { box-shadow: 0 0 0 8px rgba(26, 156, 122, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(26, 156, 122, 0); }
+}
+
+.inp-settings-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.75);
+  border: 1px solid var(--inp-line);
+  backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 4px 14px -6px rgba(32, 36, 43, 0.15);
+  color: var(--inp-ink-soft);
+  transition: transform 150ms ease;
+}
+.inp-settings-btn:active {
+  transform: scale(0.92);
+}
+
+.inp-prompt-zone {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-bottom: 8px;
+}
+.inp-brand-mark {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--inp-coral);
+  margin-bottom: 14px;
+}
+.inp-headline {
+  font-family: Georgia, "Times New Roman", serif;
+  font-weight: 500;
+  font-size: 27px;
+  line-height: 1.22;
+  color: var(--inp-ink);
+  margin-bottom: 8px;
+  letter-spacing: -0.01em;
+}
+.inp-subline {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--inp-ink-soft);
+  margin-bottom: 24px;
+}
+.inp-accent {
+  background: linear-gradient(90deg, var(--inp-coral), var(--inp-lavender));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-weight: 600;
+}
+
+.inp-input-shell {
+  position: relative;
+  border-radius: 22px;
+  padding: 2px;
+  background: var(--inp-line-strong);
+  transition: background 500ms ease, box-shadow 500ms ease;
+}
+.inp-input-shell.is-focused {
+  background: linear-gradient(
+    120deg,
+    var(--inp-coral),
+    var(--inp-lavender),
+    var(--inp-teal-bright),
+    var(--inp-coral)
+  );
+  background-size: 300% 300%;
+  animation: inpShimmer 3.5s ease infinite;
+  box-shadow: 0 12px 34px -10px rgba(167, 139, 250, 0.35);
+}
+@keyframes inpShimmer {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+.inp-input-inner {
+  background: var(--inp-white);
+  border-radius: 20px;
+  padding: 16px;
+}
+.inp-input-inner textarea {
+  width: 100%;
+  min-height: 70px;
+  resize: none;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--inp-ink);
+  font-size: 16px;
+  line-height: 1.55;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+.inp-input-inner textarea::placeholder {
+  color: var(--inp-ink-faint);
+}
+
+.inp-input-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+  padding: 0 2px;
+}
+.inp-char-count {
+  font-size: 11px;
+  color: var(--inp-ink-faint);
+  transition: color 200ms ease;
+}
+.inp-char-count.near-limit {
+  color: var(--inp-coral);
+  font-weight: 600;
+}
+
+.inp-mood-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 100px;
+  background: var(--inp-teal-soft);
+  border: 1px solid rgba(15, 110, 86, 0.18);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--inp-teal);
+  opacity: 0;
+  transform: translateY(-3px);
+  transition: opacity 300ms ease, transform 300ms ease;
+}
+.inp-mood-chip.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+.inp-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.inp-hint {
+  margin-top: 16px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--inp-ink-faint);
+  max-width: 280px;
+}
+
+/* Send button reuses the existing .btn-primary base class (unchanged
+   elsewhere in the app) and layers the gradient look on top via this
+   additional class, so every other screen's button is unaffected. */
+.inp-send-btn {
+  background: var(--inp-line-strong);
+  color: var(--inp-ink-faint);
+  box-shadow: none;
+  transition: background 350ms ease, color 300ms ease, box-shadow 300ms ease;
+}
+.inp-send-btn.ready {
+  background: linear-gradient(100deg, var(--inp-coral), #ff7043 45%, var(--inp-teal-bright));
+  color: #fff;
+  box-shadow: 0 12px 28px -8px rgba(255, 112, 67, 0.45);
+}
