@@ -398,14 +398,14 @@ app.get("/api/current-session", requireAuth, async (req, res) => {
     `SELECT u.username, wp.raw_text FROM waiting_pool wp
      JOIN users u ON u.id = wp.user_id
      WHERE wp.user_id = $1 AND wp.matched = true
-       AND wp.created_at <= $2 + interval '30 seconds'
+       AND wp.created_at <= ($2::timestamptz + interval '30 seconds')
      ORDER BY wp.created_at DESC LIMIT 1`,
     [partnerId, session.started_at],
   );
   const { rows: selfRows } = await pool.query(
     `SELECT raw_text FROM waiting_pool
      WHERE user_id = $1 AND matched = true
-       AND created_at <= $2 + interval '30 seconds'
+       AND created_at <= ($2::timestamptz + interval '30 seconds')
      ORDER BY created_at DESC LIMIT 1`,
     [req.userId, session.started_at],
   );
