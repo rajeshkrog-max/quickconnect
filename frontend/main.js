@@ -968,6 +968,10 @@ async function submitThought(text) {
   });
 
   const data = await res.json();
+  if (data.code === "ACCOUNT_SUSPENDED") {
+    routeToScreen();
+    return;
+  }
   if (data.matched) {
     isWaitingForMatch = false;
     enterRoom(
@@ -1184,11 +1188,14 @@ function enterRoom(
       <div class="chat-content">
         <div class="chat-connect-toast" id="connectToast"></div>
         <div class="chat-topbar">
-          <div class="icebreaker">💭 ${escapeHtml(icebreaker)}</div>
-          <div class="timer-chip">
-            <span class="timer-label">Left</span>
-            <span class="timer" id="timer">20:00 left</span>
+          <div class="chat-partner-row">
+            <div class="chat-partner-name" id="partnerNameLabel">${partnerUsername ? escapeHtml(partnerUsername) : "Someone"}</div>
+            <div class="timer-chip">
+              <span class="timer-label">Left</span>
+              <span class="timer" id="timer">20:00 left</span>
+            </div>
           </div>
+          <div class="icebreaker">💭 ${escapeHtml(icebreaker)}</div>
         </div>
         <div class="messages" id="messages"></div>
         <div class="chat-input-row">
@@ -1222,11 +1229,9 @@ function enterRoom(
     setTimeout(() => toast.classList.remove("show"), 3500);
   }
 
-  // Show what each person originally typed as the first two bubbles,
-  // before the real conversation starts — mine first, then theirs,
-  // matching the order they'd naturally expect to read them in.
-  if (myText) appendMessage(myText, true);
-  if (partnerText) appendMessage(partnerText, false);
+  // Original thoughts as distinct chips
+  if (myText) appendOriginalThought(myText, true);
+  if (partnerText) appendOriginalThought(partnerText, false);
 
   const input = document.getElementById("msgInput");
   const inputWrap = document.getElementById("msgInputWrap");
@@ -1374,6 +1379,17 @@ function startTimer() {
   tick();
 }
 
+function appendOriginalThought(text, mine) {
+  const container = document.getElementById("messages");
+  if (!container) return;
+  const chip = document.createElement("div");
+  chip.className = `original-chip ${mine ? "mine" : "theirs"}`;
+  chip.innerHTML = `<span class="original-label">${mine ? "You thought" : "They thought"}</span><span class="original-text"></span>`;
+  chip.querySelector(".original-text").textContent = text;
+  container.appendChild(chip);
+  container.scrollTop = container.scrollHeight;
+}
+
 function appendMessage(text, mine) {
   const container = document.getElementById("messages");
   if (!container) return;
@@ -1472,6 +1488,18 @@ async function routeToScreen() {
     headers: { Authorization: `Bearer ${authToken}` },
   });
   const me = await meRes.json();
+
+  if (me.isBanned) {
+    app.innerHTML = `
+      <div class="center-column" style="padding:40px 24px;text-align:center">
+        <div style="font-size:28px;margin-bottom:12px">⚠️</div>
+        <div class="prompt">Account under review</div>
+        <p style="color:var(--text-secondary);font-size:14px;line-height:1.5;max-width:280px">
+          Your account has been suspended for safety review. Matching is paused until a human reviews it.
+        </p>
+      </div>`;
+    return;
+  }
 
   if (!me.consented) {
     renderConsentScreen();

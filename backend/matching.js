@@ -69,7 +69,9 @@ export async function submitThought(userId, rawText, emotion, intentType, topicK
     await client.query("BEGIN");
     const { rows: candidates } = await client.query(
       `SELECT wp.*, u.username AS candidate_username FROM waiting_pool wp JOIN users u ON u.id = wp.user_id
-       WHERE wp.matched = false AND wp.user_id != $1 AND NOT EXISTS (
+       WHERE wp.matched = false AND wp.user_id != $1
+         AND u.is_banned = false
+         AND NOT EXISTS (
          SELECT 1 FROM blocks WHERE (blocker_id = $1 AND blocked_id = wp.user_id) OR (blocker_id = wp.user_id AND blocked_id = $1)
        ) ORDER BY wp.created_at ASC FOR UPDATE SKIP LOCKED`, [userId]);
     let best = null;
@@ -93,7 +95,7 @@ export async function sweepFallback(windowSeconds) {
     await client.query(`DELETE FROM waiting_pool WHERE matched = false AND created_at < now() - interval '2 minutes'`);
     await client.query(`UPDATE sessions SET ended_at = now(), end_reason = 'timeout' WHERE ended_at IS NULL AND started_at < now() - interval '20 minutes'`);
     await client.query("BEGIN");
-    const { rows: expired } = await client.query(`SELECT wp.*, u.username FROM waiting_pool wp JOIN users u ON u.id = wp.user_id WHERE wp.matched = false AND wp.created_at < now() - ($1 || ' seconds')::interval FOR UPDATE SKIP LOCKED`, [windowSeconds]);
+    const { rows: expired } = await client.query(`SELECT wp.*, u.username FROM waiting_pool wp JOIN users u ON u.id = wp.user_id WHERE wp.matched = false AND u.is_banned = false AND wp.created_at < now() - ($1 || ' seconds')::interval FOR UPDATE SKIP LOCKED`, [windowSeconds]);
     const byEmotion = {}; for (const row of expired) { (byEmotion[row.emotion] ||= []).push(row); }
     const results = [];
     for (const emotion in byEmotion) { const group = byEmotion[emotion]; while (group.length >= 2) { const a = group.pop(); const b = group.pop(); await client.query(`UPDATE waiting_pool SET matched = true WHERE id IN ($1, $2)`, [a.id, b.id]); const icebreaker = await generateIcebreaker(a.raw_text, b.raw_text); const { rows } = await client.query(`INSERT INTO sessions (user_a_id, user_b_id, match_type, icebreaker) VALUES ($1, $2, 'cluster', $3) RETURNING *`, [a.user_id, b.user_id, icebreaker]); results.push({ session: rows[0], userA: a.user_id, userB: b.user_id, userAUsername: a.username, userBUsername: b.username, userAText: a.raw_text, userBText: b.raw_text }); } }
@@ -116,7 +118,7 @@ export async function claimCluster(userId, targetEmotion) {
     const { rows: selfRows } = await client.query(`SELECT wp.*, u.username FROM waiting_pool wp JOIN users u ON u.id = wp.user_id WHERE wp.user_id = $1 AND wp.matched = false FOR UPDATE`, [userId]);
     if (selfRows.length === 0) { await client.query("ROLLBACK"); return { matched: false, reason: "expired" }; }
     const self = selfRows[0];
-    const { rows: candidates } = await client.query(`SELECT wp.*, u.username AS candidate_username FROM waiting_pool wp JOIN users u ON u.id = wp.user_id WHERE wp.matched = false AND wp.user_id != $1 AND wp.emotion = $2 AND NOT EXISTS (SELECT 1 FROM blocks WHERE (blocker_id = $1 AND blocked_id = wp.user_id) OR (blocker_id = wp.user_id AND blocked_id = $1)) ORDER BY wp.created_at ASC FOR UPDATE SKIP LOCKED LIMIT 1`, [userId, targetEmotion]);
+    const { rows: candidates } = await client.query(`SELECT wp.*, u.username AS candidate_username FROM waiting_pool wp JOIN users u ON u.id = wp.user_id WHERE wp.matched = false AND wp.user_id != $1 AND wp.emotion = $2 AND u.is_banned = false AND NOT EXISTS (SELECT 1 FROM blocks WHERE (blocker_id = $1 AND blocked_id = wp.user_id) OR (blocker_id = wp.user_id AND blocked_id = $1)) ORDER BY wp.created_at ASC FOR UPDATE SKIP LOCKED LIMIT 1`, [userId, targetEmotion]);
     if (candidates.length === 0) { await client.query("ROLLBACK"); return { matched: false, reason: "none_available" }; }
     const partner = candidates[0];
     await client.query(`UPDATE waiting_pool SET matched = true WHERE id IN ($1, $2)`, [self.id, partner.id]);

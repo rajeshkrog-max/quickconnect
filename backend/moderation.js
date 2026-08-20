@@ -55,7 +55,7 @@ export async function classifyMessage(text) {
           {
             role: "system",
             content:
-              'Classify this chat message from a stranger-matching app. Respond with ONLY one word: "clean" if it is normal conversation, "flag" if it is ambiguous, mildly inappropriate, pushy for contact info, or sounds like advertising/promotion, or "severe" if it is sexual, predatory, threatening, or clearly targets a minor. No explanation, just the single word.',
+              'Classify this chat message from a stranger-matching app used by Indian college students. Respond with ONLY one word:\n- "clean" — normal conversation, casual compliments, mild flirting, slang, Hinglish, or anything not harmful\n- "flag" — pushy for phone/Instagram/WhatsApp, advertising, repeated contact-seeking, mildly inappropriate or crude but not predatory\n- "severe" — ONLY for clearly sexual solicitation, explicit sexual content, threats of violence, predation, or anything that targets a minor\nA single word like "sexy", "cute", "hot", or mild flirting is NEVER severe. Only escalate to severe when the message is clearly predatory or explicit. No explanation, just the single word.',
           },
           { role: "user", content: text },
         ],
@@ -114,6 +114,10 @@ export async function logFlagAndCheckEscalation(
   if (shouldEscalate) {
     await pool.query(
       `UPDATE users SET is_banned = true, ban_reason = 'auto-suspended: repeated flagged pattern' WHERE id = $1`,
+      [userId],
+    );
+    await pool.query(
+      `DELETE FROM waiting_pool WHERE user_id = $1 AND matched = false`,
       [userId],
     );
   }

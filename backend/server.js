@@ -105,7 +105,7 @@ function requireAuth(req, res, next) {
 app.get("/api/me", requireAuth, async (req, res) => {
   const { rows } = await pool.query(
     `SELECT username, age_confirmed_at, terms_accepted_at, privacy_accepted_at,
-     college_name, verified FROM users WHERE id = $1`,
+     college_name, verified, is_banned, ban_reason FROM users WHERE id = $1`,
     [req.userId],
   );
   const u = rows[0];
@@ -118,6 +118,8 @@ app.get("/api/me", requireAuth, async (req, res) => {
     ),
     collegeName: u.college_name,
     verified: u.verified,
+    isBanned: !!u.is_banned,
+    banReason: u.ban_reason || null,
   });
 });
 
@@ -250,6 +252,17 @@ app.get("/api/clusters", requireAuth, async (req, res) => {
 app.post("/api/claim-cluster", requireAuth, async (req, res) => {
   const { emotion } = req.body;
   if (!emotion) return res.status(400).json({ error: "emotion required" });
+
+  const { rows: banCheck } = await pool.query(
+    `SELECT is_banned FROM users WHERE id = $1`,
+    [req.userId],
+  );
+  if (banCheck[0]?.is_banned) {
+    return res.status(403).json({
+      error: "Your account is suspended and under review.",
+      code: "ACCOUNT_SUSPENDED",
+    });
+  }
 
   try {
     const result = await claimCluster(req.userId, emotion);
@@ -384,13 +397,15 @@ app.get("/api/current-session", requireAuth, async (req, res) => {
   const { rows: partnerRows } = await pool.query(
     `SELECT u.username, wp.raw_text FROM waiting_pool wp
      JOIN users u ON u.id = wp.user_id
-     WHERE wp.user_id = $1 AND wp.matched = true AND wp.created_at <= $2
+     WHERE wp.user_id = $1 AND wp.matched = true
+       AND wp.created_at <= $2 + interval '30 seconds'
      ORDER BY wp.created_at DESC LIMIT 1`,
     [partnerId, session.started_at],
   );
   const { rows: selfRows } = await pool.query(
     `SELECT raw_text FROM waiting_pool
-     WHERE user_id = $1 AND matched = true AND created_at <= $2
+     WHERE user_id = $1 AND matched = true
+       AND created_at <= $2 + interval '30 seconds'
      ORDER BY created_at DESC LIMIT 1`,
     [req.userId, session.started_at],
   );
@@ -447,11 +462,17 @@ app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
   }
 
   const { rows: consentRows } = await pool.query(
-    `SELECT age_confirmed_at, terms_accepted_at, privacy_accepted_at, username
+    `SELECT age_confirmed_at, terms_accepted_at, privacy_accepted_at, username, is_banned
      FROM users WHERE id = $1`,
     [req.userId],
   );
   const u = consentRows[0];
+  if (u?.is_banned) {
+    return res.status(403).json({
+      error: "Your account is suspended and under review.",
+      code: "ACCOUNT_SUSPENDED",
+    });
+  }
   if (
     !u?.age_confirmed_at ||
     !u?.terms_accepted_at ||
@@ -590,6 +611,10 @@ io.on("connection", (socket) => {
         if (userId) {
           await pool.query(
             `UPDATE users SET is_banned = true, ban_reason = 'auto-suspended: severe content' WHERE id = $1`,
+            [userId],
+          );
+          await pool.query(
+            `DELETE FROM waiting_pool WHERE user_id = $1 AND matched = false`,
             [userId],
           );
           await logFlagAndCheckEscalation(

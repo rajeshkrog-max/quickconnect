@@ -2232,3 +2232,70 @@ html, body {
   top: 8px;
   opacity: 1;
 }
+
+/* Persistent partner name */
+.chat-partner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.chat-partner-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 60%;
+}
+.chat-partner-name::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--teal-mid);
+  margin-right: 7px;
+  vertical-align: middle;
+}
+
+/* Original thought chips */
+.original-chip {
+  max-width: 88%;
+  padding: 12px 14px;
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 10px;
+}
+.original-chip.mine {
+  align-self: flex-end;
+  background: linear-gradient(135deg, rgba(15, 110, 86, 0.12), rgba(29, 158, 117, 0.08));
+  border: 1px solid rgba(15, 110, 86, 0.25);
+  border-bottom-right-radius: 4px;
+}
+.original-chip.theirs {
+  align-self: flex-start;
+  background: linear-gradient(135deg, rgba(232, 115, 74, 0.1), rgba(255, 138, 101, 0.06));
+  border: 1px solid rgba(232, 115, 74, 0.22);
+  border-bottom-left-radius: 4px;
+}
+.original-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+.original-chip.mine .original-label { color: var(--teal-dark); }
+.original-chip.theirs .original-label { color: #c45c32; }
+.original-text {
+  color: var(--text-primary);
+  font-weight: 500;
+}
