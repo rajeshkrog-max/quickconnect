@@ -17,7 +17,7 @@ import {
   classifyMessage,
   logFlagAndCheckEscalation,
 } from "./moderation.js";
-import { moderateUsername } from "./groq.js";
+import { moderateUsername, classifyThought } from "./groq.js";
 
 dotenv.config();
 
@@ -48,6 +48,16 @@ const submitLimiter = rateLimit({
 // bypassed or misbehaves.
 const usernameCheckLimiter = rateLimit({
   windowMs: 1000,
+  max: 2,
+  keyGenerator: (req) => req.userId,
+  message: { error: "Slow down a little." },
+});
+
+// Rate limit the live thought-classification endpoint — same reasoning
+// as usernameCheckLimiter above: it's debounced client-side but this
+// bounds real Groq spend even if that debounce is bypassed.
+const classifyLimiter = rateLimit({
+  windowMs: 1200,
   max: 2,
   keyGenerator: (req) => req.userId,
   message: { error: "Slow down a little." },
@@ -257,6 +267,9 @@ app.post("/api/claim-cluster", requireAuth, async (req, res) => {
       sessionId: result.session.id,
       icebreaker: result.session.icebreaker,
       roomToken,
+      partnerUsername: result.selfUsername,
+      myText: result.partnerText,
+      partnerText: result.selfText,
     });
 
     res.json({
@@ -264,6 +277,9 @@ app.post("/api/claim-cluster", requireAuth, async (req, res) => {
       sessionId: result.session.id,
       icebreaker: result.session.icebreaker,
       roomToken,
+      partnerUsername: result.partnerUsername,
+      myText: result.selfText,
+      partnerText: result.partnerText,
     });
   } catch (err) {
     console.error(err);
@@ -359,6 +375,26 @@ app.get("/api/current-session", requireAuth, async (req, res) => {
   if (rows.length === 0) return res.json({ matched: false });
 
   const session = rows[0];
+  const partnerId =
+    session.user_a_id === req.userId ? session.user_b_id : session.user_a_id;
+
+  // No schema change needed — waiting_pool rows aren't deleted on match,
+  // just flagged matched=true, so the original texts are still there.
+  // Pull the closest one at-or-before this session started, for each side.
+  const { rows: partnerRows } = await pool.query(
+    `SELECT u.username, wp.raw_text FROM waiting_pool wp
+     JOIN users u ON u.id = wp.user_id
+     WHERE wp.user_id = $1 AND wp.matched = true AND wp.created_at <= $2
+     ORDER BY wp.created_at DESC LIMIT 1`,
+    [partnerId, session.started_at],
+  );
+  const { rows: selfRows } = await pool.query(
+    `SELECT raw_text FROM waiting_pool
+     WHERE user_id = $1 AND matched = true AND created_at <= $2
+     ORDER BY created_at DESC LIMIT 1`,
+    [req.userId, session.started_at],
+  );
+
   const roomToken = jwt.sign(
     { sessionId: session.id, users: [session.user_a_id, session.user_b_id] },
     process.env.JWT_SECRET,
@@ -369,6 +405,9 @@ app.get("/api/current-session", requireAuth, async (req, res) => {
     sessionId: session.id,
     icebreaker: session.icebreaker,
     roomToken,
+    partnerUsername: partnerRows[0]?.username || null,
+    myText: selfRows[0]?.raw_text || null,
+    partnerText: partnerRows[0]?.raw_text || null,
   });
 });
 
@@ -382,9 +421,27 @@ app.post("/api/cancel-wait", requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
+// --- Live thought classification (mood chip + matching topic signal) ---
+// Called debounced while typing. The frontend caches this result and
+// reuses it at /api/submit instead of calling this a second time, as
+// long as the text hasn't changed — one Groq call per thought, not two.
+app.post(
+  "/api/classify",
+  requireAuth,
+  classifyLimiter,
+  async (req, res) => {
+    const text = (req.body.text || "").toString();
+    if (!text.trim() || text.length > 280) {
+      return res.status(400).json({ error: "Invalid text" });
+    }
+    const result = await classifyThought(text);
+    res.json(result);
+  },
+);
+
 // --- Submit a thought ---
 app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
-  const { text, emotion, intentType } = req.body;
+  const { text, emotion, intentType, topicKeywords } = req.body;
   if (!text || text.length > 280) {
     return res.status(400).json({ error: "Thought must be 1-280 characters" });
   }
@@ -412,7 +469,13 @@ app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
   }
 
   try {
-    const result = await submitThought(req.userId, text, emotion, intentType);
+    const result = await submitThought(
+      req.userId,
+      text,
+      emotion,
+      intentType,
+      topicKeywords,
+    );
 
     if (result.matched) {
       // Issue a signed room token to BOTH participants — the client never
@@ -427,6 +490,9 @@ app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
         sessionId: result.session.id,
         icebreaker: result.session.icebreaker,
         roomToken,
+        partnerUsername: u.username,
+        myText: result.partnerText,
+        partnerText: text,
       });
 
       return res.json({
@@ -434,6 +500,9 @@ app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
         sessionId: result.session.id,
         icebreaker: result.session.icebreaker,
         roomToken,
+        partnerUsername: result.partnerUsername,
+        myText: text,
+        partnerText: result.partnerText,
       });
     }
 
@@ -499,8 +568,9 @@ io.on("connection", (socket) => {
   socket.on("chatMessage", async ({ roomToken, text }) => {
     try {
       const payload = jwt.verify(roomToken, process.env.JWT_SECRET);
+      const userId = socket.data.userId;
 
-      // Tier 1 — instant, blocks before it ever broadcasts.
+      // Tier 1 — instant, blocks before it ever broadcasts. Unchanged.
       if (hardBlockCheck(text)) {
         socket.emit("messageBlocked", {
           reason:
@@ -509,22 +579,14 @@ io.on("connection", (socket) => {
         return;
       }
 
-      // Broadcast immediately — chat stays fast, moderation runs alongside.
-      io.to(`session:${payload.sessionId}`).emit("chatMessage", {
-        text,
-        from: socket.id,
-        at: Date.now(),
-      });
-
-      // Tier 2 — async, never delays delivery.
-      const userId = socket.data.userId;
+      // Tier 2 now runs BEFORE broadcasting, not after. This adds real
+      // latency (typically 1-3s) to every message, in exchange for a
+      // meaningful guarantee: a flagged or severe message is never
+      // actually delivered to the other person — it's held back, not
+      // sent-then-cleaned-up after the fact.
       const result = await classifyMessage(text);
 
       if (result.level === "severe") {
-        await pool.query(
-          `UPDATE sessions SET ended_at = now(), end_reason = 'moderation_severe' WHERE id = $1`,
-          [payload.sessionId],
-        );
         if (userId) {
           await pool.query(
             `UPDATE users SET is_banned = true, ban_reason = 'auto-suspended: severe content' WHERE id = $1`,
@@ -537,30 +599,63 @@ io.on("connection", (socket) => {
             "severe",
           );
         }
+        await pool.query(
+          `UPDATE sessions SET ended_at = now(), end_reason = 'moderation_severe' WHERE id = $1`,
+          [payload.sessionId],
+        );
+        socket.emit("messageBlocked", {
+          reason:
+            "This message can't be sent. Your account has been suspended for review.",
+        });
         io.to(`session:${payload.sessionId}`).emit("sessionEnded", {
           reason: "This conversation was ended for safety reasons.",
         });
-      } else if (result.level === "flag" && userId) {
+        return;
+      }
+
+      if (result.level === "flag" && userId) {
         const escalated = await logFlagAndCheckEscalation(
           userId,
           payload.sessionId,
           text,
           "flag",
         );
-        // Soft nudge — visible only to the sender, never the other person.
-        socket.emit("messageSoftFlagged", {
-          note: "This message might come across the wrong way — worth a second look.",
-        });
+
         if (escalated) {
+          // 3rd flagged message in 24h (same escalation logic that was
+          // already there — no new counting, just a stronger
+          // consequence now): still don't send it, and suspend the
+          // account for manual review instead of warning again.
           await pool.query(
             `UPDATE sessions SET ended_at = now(), end_reason = 'moderation_pattern' WHERE id = $1`,
             [payload.sessionId],
           );
+          socket.emit("messageBlocked", {
+            reason:
+              "This message wasn't sent. Your account has been flagged for manual review after repeated warnings.",
+          });
           io.to(`session:${payload.sessionId}`).emit("sessionEnded", {
             reason: "This conversation was ended for safety reasons.",
           });
+          return;
         }
+
+        // 1st or 2nd flagged message — hold it back, let them revise
+        // and resend. Visible only to the sender, never the other
+        // person, and never actually delivered.
+        socket.emit("messageSoftFlagged", {
+          note: "This message might come across the wrong way — edit it and try again.",
+          held: true,
+        });
+        return;
       }
+
+      // Clean — broadcast as normal.
+      io.to(`session:${payload.sessionId}`).emit("chatMessage", {
+        text,
+        from: socket.id,
+        at: Date.now(),
+      });
     } catch {
       socket.emit("error", { message: "Invalid room token" });
     }
@@ -572,7 +667,7 @@ const WINDOW = Number(process.env.MATCHING_WINDOW_SECONDS || 25);
 setInterval(async () => {
   try {
     const paired = await sweepFallback(WINDOW);
-    for (const { session, userA, userB } of paired) {
+    for (const { session, userA, userB, userAUsername, userBUsername, userAText, userBText } of paired) {
       const roomToken = jwt.sign(
         { sessionId: session.id, users: [userA, userB] },
         process.env.JWT_SECRET,
@@ -582,11 +677,17 @@ setInterval(async () => {
         sessionId: session.id,
         icebreaker: session.icebreaker,
         roomToken,
+        partnerUsername: userBUsername,
+        myText: userAText,
+        partnerText: userBText,
       });
       io.to(`waiting:${userB}`).emit("matched", {
         sessionId: session.id,
         icebreaker: session.icebreaker,
         roomToken,
+        partnerUsername: userAUsername,
+        myText: userBText,
+        partnerText: userAText,
       });
     }
   } catch (err) {

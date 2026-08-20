@@ -11,6 +11,16 @@ let currentRoomToken;
 let currentSessionId;
 let sessionEndAt;
 let typingIndicatorTimeout;
+let isWaitingForMatch = false;
+// Caches the last live-classify result so submitThought() can reuse it
+// instead of calling Groq a second time for the same text — one call
+// per thought, not two.
+let lastClassifyResult = {
+  text: "",
+  emotion: null,
+  intent: null,
+  topicKeywords: null,
+};
 
 // ===== Intro / onboarding video slider =====
 // Shown once per device before the existing auth/consent flow. Renders as a
@@ -857,20 +867,26 @@ function renderInputScreen() {
     const len = input.value.length;
     charCount.textContent = `${len} / 280`;
     charCount.classList.toggle("near-limit", len > 250);
+    btn.classList.toggle("ready", len >= 3);
 
-    if (len >= 3) {
-      // Reuses the SAME classify() used at submit time below — this chip
-      // is a live preview of the real classification, not a separate
-      // reimplementation, so it never shows something different from
-      // what actually gets sent to matching.
-      const { emotion } = classify(input.value);
-      moodLabel.textContent = emotion;
-      moodChip.classList.add("show");
-    } else {
+    clearTimeout(classifyDebounceTimer);
+    if (len < 3) {
       moodChip.classList.remove("show");
+      return;
     }
 
-    btn.classList.toggle("ready", len >= 3);
+    // Debounced, real Groq classification — not a keyword guess. Only
+    // fires ~600ms after typing pauses, and reused at submit time (see
+    // submitThought) so this is the ONLY Groq call this thought costs,
+    // whether it fires once or several times while editing.
+    const textAtDebounce = input.value;
+    classifyDebounceTimer = setTimeout(async () => {
+      const result = await classifyLive(textAtDebounce);
+      if (result && input.value === textAtDebounce) {
+        moodLabel.textContent = result.emotion;
+        moodChip.classList.add("show");
+      }
+    }, 600);
   });
 
   btn.addEventListener("click", async () => {
@@ -885,26 +901,55 @@ function renderInputScreen() {
     .addEventListener("click", renderSettings);
 }
 
-// Placeholder emotion/intent classification — replace with the clarification
-// chip flow or a real classifier call. Kept simple here so the pipeline runs
-// end to end; upgrade this function without touching anything else.
-function classify(text) {
-  const t = text.toLowerCase();
-  let emotion = "curiosity",
-    intent = "want";
-  if (/craving|hungry|want.*now/.test(t)) emotion = "craving";
-  if (/remember|used to|childhood|nostalgia/.test(t)) {
-    emotion = "nostalgia";
-    intent = "reflection";
+let classifyDebounceTimer;
+let classifyRequestId = 0;
+
+// The ONE real classification call per thought — debounced while typing,
+// cached, and reused at submit time instead of calling again. Talks to
+// the backend, never Groq directly (the API key must never reach the
+// browser).
+async function classifyLive(text) {
+  const requestId = ++classifyRequestId;
+  try {
+    const res = await fetch(`${API_BASE}/api/classify`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify({ text }),
+    });
+    const data = await res.json();
+    if (requestId !== classifyRequestId) return null; // a newer call already superseded this one
+    lastClassifyResult = {
+      text,
+      emotion: data.emotion,
+      intent: data.intent,
+      topicKeywords: data.topicKeywords,
+    };
+    return lastClassifyResult;
+  } catch {
+    return null;
   }
-  if (/bored|nothing to do/.test(t)) emotion = "boredom";
-  if (/\?$/.test(text)) intent = "question";
-  return { emotion, intent };
 }
 
 async function submitThought(text) {
-  const { emotion, intent } = classify(text);
+  // Reuse the debounced live-classify result if it's still fresh for
+  // this exact text (the common case — by the time someone hits Send,
+  // typing has usually settled and the chip already updated). Only
+  // falls back to a fresh call if there's no cached result yet, e.g.
+  // pasted text sent immediately before any debounce fired.
+  let classification =
+    lastClassifyResult.text === text ? lastClassifyResult : null;
+  if (!classification) {
+    classification = await classifyLive(text);
+  }
+  const emotion = classification?.emotion || "curiosity";
+  const intent = classification?.intent || "reflection";
+  const topicKeywords = classification?.topicKeywords || [];
+
   renderWaitingScreen();
+  isWaitingForMatch = true;
 
   socket.emit("waitForMatch", userId);
 
@@ -914,12 +959,25 @@ async function submitThought(text) {
       "Content-Type": "application/json",
       Authorization: `Bearer ${authToken}`,
     },
-    body: JSON.stringify({ text, emotion, intentType: intent }),
+    body: JSON.stringify({
+      text,
+      emotion,
+      intentType: intent,
+      topicKeywords,
+    }),
   });
 
   const data = await res.json();
   if (data.matched) {
-    enterRoom(data.roomToken, data.icebreaker, data.sessionId);
+    isWaitingForMatch = false;
+    enterRoom(
+      data.roomToken,
+      data.icebreaker,
+      data.sessionId,
+      data.partnerUsername,
+      data.myText,
+      data.partnerText,
+    );
   }
   // If not matched, we just wait — the "matched" socket event (fired by
   // the fallback sweep or another user's submission) will move us forward.
@@ -975,7 +1033,14 @@ function renderWaitingScreen() {
     const data = await res.json();
     if (data.matched) {
       clearWaitingTimers();
-      enterRoom(data.roomToken, data.icebreaker, data.sessionId);
+      enterRoom(
+        data.roomToken,
+        data.icebreaker,
+        data.sessionId,
+        data.partnerUsername,
+        data.myText,
+        data.partnerText,
+      );
     }
   }, 4000);
 
@@ -994,6 +1059,7 @@ function clearWaitingTimers() {
 
 async function cancelWaiting() {
   clearWaitingTimers();
+  isWaitingForMatch = false;
   await fetch(`${API_BASE}/api/cancel-wait`, {
     method: "POST",
     headers: { Authorization: `Bearer ${authToken}` },
@@ -1003,6 +1069,7 @@ async function cancelWaiting() {
 
 async function renderNoMatchScreen() {
   clearWaitingTimers();
+  isWaitingForMatch = false;
   app.innerHTML = `
     <div class="wait-root">
       <div class="wait-mesh">
@@ -1078,7 +1145,14 @@ async function tapCluster(emotion) {
   const data = await res.json();
 
   if (data.matched) {
-    enterRoom(data.roomToken, data.icebreaker, data.sessionId);
+    enterRoom(
+      data.roomToken,
+      data.icebreaker,
+      data.sessionId,
+      data.partnerUsername,
+      data.myText,
+      data.partnerText,
+    );
   } else {
     // Someone else claimed it first, or it's stale — refresh the live
     // list instead of showing an error.
@@ -1086,7 +1160,14 @@ async function tapCluster(emotion) {
   }
 }
 
-function enterRoom(roomToken, icebreaker, sessionId) {
+function enterRoom(
+  roomToken,
+  icebreaker,
+  sessionId,
+  partnerUsername,
+  myText,
+  partnerText,
+) {
   currentRoomToken = roomToken;
   currentSessionId = sessionId;
   const payload = JSON.parse(atob(roomToken.split(".")[1]));
@@ -1101,6 +1182,7 @@ function enterRoom(roomToken, icebreaker, sessionId) {
         <div class="chat-blob chat-blob-2"></div>
       </div>
       <div class="chat-content">
+        <div class="chat-connect-toast" id="connectToast"></div>
         <div class="chat-topbar">
           <div class="icebreaker">💭 ${escapeHtml(icebreaker)}</div>
           <div class="timer-chip">
@@ -1131,6 +1213,21 @@ function enterRoom(roomToken, icebreaker, sessionId) {
     </div>
   `;
 
+  // Flash the partner's username at the top so both people know who
+  // they're connected with — auto-hides after a few seconds.
+  if (partnerUsername) {
+    const toast = document.getElementById("connectToast");
+    toast.textContent = `Connected with ${partnerUsername}`;
+    toast.classList.add("show");
+    setTimeout(() => toast.classList.remove("show"), 3500);
+  }
+
+  // Show what each person originally typed as the first two bubbles,
+  // before the real conversation starts — mine first, then theirs,
+  // matching the order they'd naturally expect to read them in.
+  if (myText) appendMessage(myText, true);
+  if (partnerText) appendMessage(partnerText, false);
+
   const input = document.getElementById("msgInput");
   const inputWrap = document.getElementById("msgInputWrap");
   const sendBtn = document.getElementById("sendMsgBtn");
@@ -1138,25 +1235,22 @@ function enterRoom(roomToken, icebreaker, sessionId) {
   input.addEventListener("focus", () => inputWrap.classList.add("is-focused"));
   input.addEventListener("blur", () => inputWrap.classList.remove("is-focused"));
 
-  // Shared send path — the original Enter-key handler and the new send
-  // button both call this, so there's exactly one place that actually
-  // talks to the socket. Same guard, same emit, same clear as before.
+  // Shared send path — the original Enter-key handler and the send
+  // button both call this. Note: the input is NOT cleared here anymore.
+  // It only clears once the server actually broadcasts the message back
+  // (see the global "chatMessage" listener in init()) — if a message
+  // gets held for moderation review instead, the text needs to stay put
+  // so the person can edit and resend it, not vanish.
   function sendMessage() {
     if (!input.value.trim()) return;
     clearSoftFlag();
     socket.emit("chatMessage", { roomToken, text: input.value.trim() });
-    input.value = "";
-    sendBtn.classList.remove("ready");
   }
 
   input.addEventListener("input", () => {
     sendBtn.classList.toggle("ready", input.value.trim().length > 0);
 
-    // Typing indicator emit — throttled to at most once every 1.5s while
-    // actively typing. NOT WIRED SERVER-SIDE YET: this emits harmlessly
-    // into the void until the backend adds a relay handler for "typing"
-    // (mirroring however chatMessage is currently relayed to the other
-    // socket in the room). Safe no-op in the meantime.
+    // Typing indicator emit — throttled to at most once every 1.5s.
     const now = Date.now();
     if (!sendMessage._lastTypingEmit || now - sendMessage._lastTypingEmit > 1500) {
       socket.emit("typing", { roomToken });
@@ -1303,11 +1397,29 @@ async function init() {
   socket = io(API_BASE, { auth: { token: authToken } });
 
   socket.on("matched", (data) => {
-    enterRoom(data.roomToken, data.icebreaker, data.sessionId);
+    isWaitingForMatch = false;
+    enterRoom(
+      data.roomToken,
+      data.icebreaker,
+      data.sessionId,
+      data.partnerUsername,
+      data.myText,
+      data.partnerText,
+    );
   });
 
   socket.on("chatMessage", (data) => {
     appendMessage(data.text, data.from === socket.id);
+    // This is the self-echo confirming our own message actually sent —
+    // NOW clear the input, not eagerly when we emit. Held/flagged
+    // messages never reach this point, so the text correctly stays put
+    // for the person to edit instead of vanishing.
+    if (data.from === socket.id) {
+      const msgInput = document.getElementById("msgInput");
+      const sendMsgBtn = document.getElementById("sendMsgBtn");
+      if (msgInput) msgInput.value = "";
+      if (sendMsgBtn) sendMsgBtn.classList.remove("ready");
+    }
   });
 
   socket.on("typing", (data) => {
@@ -1328,6 +1440,23 @@ async function init() {
 
   socket.on("messageSoftFlagged", (data) => {
     showSoftFlag(data.note);
+  });
+
+  // Socket.io rooms don't survive a reconnect — a dropped connection
+  // (screen lock, backgrounded tab, network switch, all common on
+  // mobile) gets a brand new socket.id and isn't automatically back in
+  // whatever room it was in before. This is the actual root cause of
+  // "the other person sometimes doesn't get notified when I end chat":
+  // if THEIR socket reconnected mid-session, they silently fell out of
+  // the session: room and stopped receiving broadcasts to it. Rejoining
+  // on every connect (including reconnects, which also fire this event)
+  // fixes it for real instead of papering over a symptom.
+  socket.on("connect", () => {
+    if (currentRoomToken) {
+      socket.emit("joinRoom", { roomToken: currentRoomToken });
+    } else if (isWaitingForMatch && userId) {
+      socket.emit("waitForMatch", userId);
+    }
   });
 
   // Route to the right starting screen based on what's already done —
