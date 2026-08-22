@@ -9,6 +9,7 @@ let authToken;
 let userId;
 let currentRoomToken;
 let currentSessionId;
+let currentPartnerUsername;
 let sessionEndAt;
 
 // Must be called on every path that ends a chat (end chat, report,
@@ -22,6 +23,34 @@ let sessionEndAt;
 function leaveRoom() {
   currentRoomToken = null;
   currentSessionId = null;
+  currentPartnerUsername = null;
+}
+
+// True only for the brief window between this client clicking "End
+// chat"/"Report" and that request's own sessionEnded broadcast arriving
+// back over the socket (io.to() includes the sender's own socket, not
+// just the other party's). Without this, the person who just intentionally
+// ended the chat would see a confusing second alert about their own action
+// a moment later. Set right before leaveRoom()/renderInputScreen() in
+// those two handlers, and consumed (then cleared) the first time
+// sessionEnded fires afterward.
+let weInitiatedEnd = false;
+
+// Shared banner element (the same one used for "Connected with X" on
+// entry) for ongoing partner-presence status. Unlike the entry toast,
+// a disconnect banner must NOT auto-hide — it should stay up until we
+// know the partner is actually back, otherwise a refreshed/backgrounded
+// partner just silently vanishes with no visible sign anything happened.
+let partnerStatusHideTimeout;
+function showPartnerStatus(text, autoHide) {
+  const toast = document.getElementById("connectToast");
+  if (!toast) return;
+  clearTimeout(partnerStatusHideTimeout);
+  toast.textContent = text;
+  toast.classList.add("show");
+  if (autoHide) {
+    partnerStatusHideTimeout = setTimeout(() => toast.classList.remove("show"), 3500);
+  }
 }
 let typingIndicatorTimeout;
 let isWaitingForMatch = false;
@@ -1242,6 +1271,7 @@ function enterRoom(
 ) {
   currentRoomToken = roomToken;
   currentSessionId = sessionId;
+  currentPartnerUsername = partnerUsername || null;
   const payload = JSON.parse(atob(roomToken.split(".")[1]));
   sessionEndAt = Date.now() + (payload.exp * 1000 - Date.now());
 
@@ -1291,10 +1321,7 @@ function enterRoom(
   // Flash the partner's username at the top so both people know who
   // they're connected with — auto-hides after a few seconds.
   if (partnerUsername) {
-    const toast = document.getElementById("connectToast");
-    toast.textContent = `Connected with ${partnerUsername}`;
-    toast.classList.add("show");
-    setTimeout(() => toast.classList.remove("show"), 3500);
+    showPartnerStatus(`Connected with ${partnerUsername}`, true);
   }
 
   // Original thoughts as distinct chips
@@ -1353,6 +1380,7 @@ function enterRoom(
       }),
     });
     alert("Reported. This conversation will end and our team will review it.");
+    weInitiatedEnd = true;
     leaveRoom();
     renderInputScreen();
   });
@@ -1366,6 +1394,7 @@ function enterRoom(
       },
       body: JSON.stringify({ sessionId: currentSessionId }),
     });
+    weInitiatedEnd = true;
     leaveRoom();
     renderInputScreen();
   });
@@ -1442,6 +1471,7 @@ function startTimer() {
         },
         body: JSON.stringify({ sessionId: currentSessionId }),
       });
+      weInitiatedEnd = true;
       leaveRoom();
       renderInputScreen();
     }
@@ -1516,8 +1546,22 @@ async function init() {
     if (data.from !== socket.id) showTypingIndicator();
   });
 
-  socket.on("sessionEnded", () => {
-    alert("This conversation has ended.");
+  // io.to(room) reaches everyone in the room, including whichever client
+  // just triggered the end itself — weInitiatedEnd swallows that one
+  // redundant/self-confusing echo (see its declaration above) so this
+  // only ever surfaces as new information about the OTHER party's action.
+  socket.on("sessionEnded", (data) => {
+    if (weInitiatedEnd) {
+      weInitiatedEnd = false;
+      return;
+    }
+    const who = currentPartnerUsername || "The other person";
+    const messages = {
+      left: `${who} ended the chat.`,
+      reported: `${who} ended the conversation.`,
+      timeout: "This chat's time ran out.",
+    };
+    alert(messages[data?.reason] || data?.reason || "This conversation has ended.");
     leaveRoom();
     renderInputScreen();
   });
@@ -1528,6 +1572,23 @@ async function init() {
 
   socket.on("messageSoftFlagged", (data) => {
     showSoftFlag(data.note);
+  });
+
+  // The backend already tells us when the partner's socket drops
+  // (backgrounded tab, screen lock, weak signal, or a real disconnect —
+  // it can't tell which) and when it reconnects. A mere disconnect must
+  // NOT end the chat — the session (and its timer) stays alive server-side
+  // regardless — so this only ever shows a non-blocking status, never
+  // navigates away. That's what makes reconnecting within the session
+  // window actually possible instead of the UI just quietly hanging.
+  socket.on("partnerOffline", () => {
+    const who = currentPartnerUsername || "They";
+    showPartnerStatus(`${who} disconnected — they may reconnect`, false);
+  });
+
+  socket.on("partnerOnline", () => {
+    const who = currentPartnerUsername || "They";
+    showPartnerStatus(`${who} are back`, true);
   });
 
   // A joinRoom attempt fails when currentRoomToken points at an
@@ -1596,7 +1657,29 @@ async function routeToScreen() {
       renderPhoneOnboarding(routeToScreen);
     }
   } else {
-    renderInputScreen();
+    // A page reload wipes all local JS state (currentRoomToken included),
+    // but doesn't end an active chat server-side — a disconnect alone
+    // never does. Without this check, refreshing mid-chat silently
+    // abandoned it and dropped the person at the input screen even
+    // though the other party was still sitting in a live room. Always
+    // ask the server first instead of assuming there's nothing to
+    // resume.
+    const sessionRes = await fetch(`${API_BASE}/api/current-session`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+    const sessionData = await sessionRes.json();
+    if (sessionData.matched) {
+      enterRoom(
+        sessionData.roomToken,
+        sessionData.icebreaker,
+        sessionData.sessionId,
+        sessionData.partnerUsername,
+        sessionData.myText,
+        sessionData.partnerText,
+      );
+    } else {
+      renderInputScreen();
+    }
   }
 }
 

@@ -35,6 +35,26 @@ before 2026-08-22.
   actually-current thought. Fixed by deleting the caller's own unmatched
   rows at the start of every `submitThought` transaction, guaranteeing
   at most one live row per user at all times.
+- **Reconnect/resume fix** — a page reload wiped all client-side session
+  state even though the backend never actually ends a chat on a mere
+  disconnect (screen lock, backgrounded tab, network switch). Two gaps,
+  both frontend-only: `routeToScreen()` never checked for an active
+  session on load, so a refresh silently abandoned a live chat and
+  dropped the user at the input screen; and the backend's existing
+  `partnerOffline`/`partnerOnline` socket events had no frontend
+  listeners at all, so the other party's screen just sat frozen with no
+  indication anything happened. Both fixed: reload now resumes an active
+  session via the existing `/api/current-session` endpoint, and a
+  persistent (non-auto-hiding) banner shows "X disconnected — they may
+  reconnect" / "X are back". A chat only actually ends on an explicit
+  End Chat/Report action or the session's real time limit — never on a
+  disconnect alone, which was already true server-side and is now
+  correctly reflected client-side too.
+  **Known limitation, not fixed here:** chat messages are intentionally
+  never persisted server-side (see `docs/SECURITY.md`), so a resumed
+  session restores the room/timer/original-thought chips but not the
+  live message transcript from before the reload — that would require
+  actually storing messages, a bigger, separate decision.
 
 ## Next
 
