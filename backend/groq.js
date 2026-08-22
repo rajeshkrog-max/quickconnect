@@ -231,7 +231,8 @@ Examples:
     clearTimeout(timeout);
 
     if (!res.ok) {
-      console.log("[GROQ CLASSIFY] HTTP", res.status);
+      const errBody = await res.text();
+      console.log("[GROQ CLASSIFY] HTTP", res.status, errBody);
       return fallback;
     }
 
