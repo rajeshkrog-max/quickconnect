@@ -40,9 +40,18 @@ CREATE TABLE IF NOT EXISTS waiting_pool (
   keywords TEXT[] NOT NULL,
   emotion TEXT,
   intent_type TEXT,
+  -- What kind of thing the feeling is about: person | work | topic | self |
+  -- other. Lets matching tell "I love X" (a person) apart from "I love X's
+  -- performance" (a work) even when their keywords overlap. 'other' is the
+  -- neutral default and never restricts matching (see targetTypeCompatible
+  -- in matching.js).
+  target_type TEXT DEFAULT 'other',
   matched BOOLEAN DEFAULT FALSE,
   created_at TIMESTAMPTZ DEFAULT now()
 );
+
+-- Re-run safe for databases created before target_type existed.
+ALTER TABLE waiting_pool ADD COLUMN IF NOT EXISTS target_type TEXT DEFAULT 'other';
 
 CREATE INDEX IF NOT EXISTS idx_waiting_pool_unmatched
   ON waiting_pool (created_at) WHERE matched = FALSE;
@@ -81,3 +90,18 @@ CREATE TABLE IF NOT EXISTS moderation_flags (
   severity TEXT NOT NULL,
   created_at TIMESTAMPTZ DEFAULT now()
 );
+
+-- Crisis/distress signals detected at submission time, before any session
+-- exists (that's why this can't just reuse moderation_flags, which
+-- requires a session_id). A support signal, not a punitive one — nothing
+-- here ever feeds into is_banned/ban_reason. Never stores raw text, only
+-- a hash, same rule as moderation_flags.
+CREATE TABLE IF NOT EXISTS crisis_flags (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id),
+  detection_source TEXT NOT NULL,   -- 'pattern' | 'llm'
+  text_hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_crisis_flags_user ON crisis_flags (user_id, created_at);

@@ -20,6 +20,7 @@ let lastClassifyResult = {
   emotion: null,
   intent: null,
   topicKeywords: null,
+  targetType: null,
 };
 
 // ===== Intro / onboarding video slider =====
@@ -926,6 +927,7 @@ async function classifyLive(text) {
       emotion: data.emotion,
       intent: data.intent,
       topicKeywords: data.topicKeywords,
+      targetType: data.targetType,
     };
     return lastClassifyResult;
   } catch {
@@ -947,6 +949,7 @@ async function submitThought(text) {
   const emotion = classification?.emotion || "curiosity";
   const intent = classification?.intent || "reflection";
   const topicKeywords = classification?.topicKeywords || [];
+  const targetType = classification?.targetType || "other";
 
   renderWaitingScreen();
   isWaitingForMatch = true;
@@ -964,10 +967,17 @@ async function submitThought(text) {
       emotion,
       intentType: intent,
       topicKeywords,
+      targetType,
     }),
   });
 
   const data = await res.json();
+  if (data.status === "support_redirect") {
+    clearWaitingTimers();
+    isWaitingForMatch = false;
+    renderSupportScreen(data.counselorUrl);
+    return;
+  }
   if (data.code === "ACCOUNT_SUSPENDED") {
     routeToScreen();
     return;
@@ -1069,6 +1079,35 @@ async function cancelWaiting() {
     headers: { Authorization: `Bearer ${authToken}` },
   });
   renderInputScreen();
+}
+
+// Shown instead of matching when the backend's crisis check (backend/crisis.js)
+// flags a thought as distress/self-harm risk. This user is never paired with
+// anyone — not even another distressed person — and is pointed at the
+// parent company's counselor product instead.
+function renderSupportScreen(counselorUrl) {
+  app.innerHTML = `
+    <div class="wait-root">
+      <div class="wait-mesh">
+        <div class="wait-blob wait-blob-1"></div>
+        <div class="wait-blob wait-blob-2"></div>
+        <div class="wait-blob wait-blob-3"></div>
+      </div>
+      <div class="wait-content">
+        <div class="wait-headline">We hear you</div>
+        <div class="wait-sub">What you're feeling matters. We're not matching this one — instead, here's support that's built for this.</div>
+        ${
+          counselorUrl
+            ? `<a href="${escapeHtml(counselorUrl)}" target="_blank" rel="noopener noreferrer" class="btn-primary wait-retry-btn" style="text-decoration:none;display:inline-block">Talk to someone now</a>`
+            : ""
+        }
+        <button class="wait-stop-link" id="supportBackBtn">Back</button>
+      </div>
+    </div>
+  `;
+  document
+    .getElementById("supportBackBtn")
+    .addEventListener("click", renderInputScreen);
 }
 
 async function renderNoMatchScreen() {
@@ -1495,7 +1534,7 @@ async function routeToScreen() {
         <div style="font-size:28px;margin-bottom:12px">⚠️</div>
         <div class="prompt">Account under review</div>
         <p style="color:var(--text-secondary);font-size:14px;line-height:1.5;max-width:280px">
-          Your account has been suspended for safety review. Matching is paused until a human reviews it.
+          ${me.banReason ? escapeHtml(me.banReason) : "Your account has been suspended for safety review. Matching is paused until a human reviews it."}
         </p>
       </div>`;
     return;

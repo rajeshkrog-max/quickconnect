@@ -39,8 +39,24 @@ const EMOTION_MATRIX = {
 };
 
 function emotionScore(a, b) { return EMOTION_MATRIX[a]?.[b] ?? 0.2; }
+
+// Gates the topic score when two thoughts are about incompatible kinds of
+// things despite overlapping keywords — e.g. "I love Ana de Armas" (person)
+// vs "I love Ana de Armas' performance" (work) share "ana"/"armas" but
+// mean very different things. "other"/missing is the neutral default and
+// never gates — targetType is a lower-confidence LLM field than
+// emotion/intent, so only the concrete person/work collision is hard-gated.
+const CONCRETE_TARGET_TYPES = new Set(["person", "work"]);
+function targetTypeCompatible(a, b) {
+  if (!a || !b || a === "other" || b === "other") return true;
+  if (a === b) return true;
+  return !(CONCRETE_TARGET_TYPES.has(a) && CONCRETE_TARGET_TYPES.has(b));
+}
+
 function score(candidate, incoming) {
-  const t = topicScore(candidate.keywords, incoming.keywords);
+  const rawTopic = topicScore(candidate.keywords, incoming.keywords);
+  const gated = targetTypeCompatible(candidate.target_type, incoming.target_type);
+  const t = gated ? rawTopic : 0;
   const e = emotionScore(candidate.emotion, incoming.emotion);
   const i = candidate.intent_type === incoming.intent_type ? 1 : 0;
 
@@ -53,8 +69,11 @@ function score(candidate, incoming) {
   };
 }
 
-export async function submitThought(userId, rawText, emotion, intentType, topicKeywords) {
+const VALID_TARGET_TYPES = new Set(["person", "work", "topic", "self", "other"]);
+
+export async function submitThought(userId, rawText, emotion, intentType, topicKeywords, targetType) {
   const keywords = Array.isArray(topicKeywords) && topicKeywords.length > 0 ? topicKeywords : extractKeywords(rawText);
+  const safeTargetType = VALID_TARGET_TYPES.has(targetType) ? targetType : "other";
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -66,7 +85,7 @@ export async function submitThought(userId, rawText, emotion, intentType, topicK
          SELECT 1 FROM blocks WHERE (blocker_id = $1 AND blocked_id = wp.user_id) OR (blocker_id = wp.user_id AND blocked_id = $1)
        ) ORDER BY wp.created_at ASC FOR UPDATE SKIP LOCKED`, [userId]);
     let best = null;
-    for (const c of candidates) { const s = score(c, { keywords, emotion, intent_type: intentType }); if (!best || s.total > best.score.total) best = { candidate: c, score: s }; }
+    for (const c of candidates) { const s = score(c, { keywords, emotion, intent_type: intentType, target_type: safeTargetType }); if (!best || s.total > best.score.total) best = { candidate: c, score: s }; }
     if (best && best.score.total >= THRESHOLD) {
       await client.query(`UPDATE waiting_pool SET matched = true WHERE id = $1`, [best.candidate.id]);
       const icebreaker = await generateIcebreaker(rawText, best.candidate.raw_text);
@@ -74,7 +93,7 @@ export async function submitThought(userId, rawText, emotion, intentType, topicK
       await client.query("COMMIT");
       return { matched: true, session: sessionRows[0], partnerId: best.candidate.user_id, partnerUsername: best.candidate.candidate_username, partnerText: best.candidate.raw_text };
     }
-    await client.query(`INSERT INTO waiting_pool (user_id, raw_text, keywords, emotion, intent_type) VALUES ($1, $2, $3, $4, $5)`, [userId, rawText, keywords, emotion, intentType]);
+    await client.query(`INSERT INTO waiting_pool (user_id, raw_text, keywords, emotion, intent_type, target_type) VALUES ($1, $2, $3, $4, $5, $6)`, [userId, rawText, keywords, emotion, intentType, safeTargetType]);
     await client.query("COMMIT");
     return { matched: false };
   } catch (err) { await client.query("ROLLBACK"); throw err; } finally { client.release(); }

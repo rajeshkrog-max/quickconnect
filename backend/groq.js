@@ -23,6 +23,12 @@ const VALID_EMOTIONS = [
 
 const VALID_INTENTS = ["want", "reflection", "question", "opinion", "plan"];
 
+// What kind of thing the feeling is actually about. Exists specifically
+// to tell "I love Ana de Armas" (person) apart from "I love Ana de Armas'
+// performance" (work) — those currently share emotion/intent/keywords and
+// matched as near-identical despite meaning very different things.
+const VALID_TARGET_TYPES = ["person", "work", "topic", "self", "other"];
+
 export async function generateIcebreaker(textA, textB) {
   if (!GROQ_API_KEY) {
     return "You're both thinking about something similar";
@@ -127,6 +133,7 @@ export async function classifyThought(text) {
     emotion: "curiosity",
     intent: "reflection",
     topicKeywords: local.length >= 2 ? local : extractKeywords(text + " thought"),
+    targetType: "other",
   };
 
   if (!GROQ_API_KEY) return fallback;
@@ -169,8 +176,12 @@ export async function classifyThought(text) {
                   minItems: 2,
                   maxItems: 5,
                 },
+                targetType: {
+                  type: "string",
+                  enum: VALID_TARGET_TYPES,
+                },
               },
-              required: ["emotion", "intent", "topicKeywords"],
+              required: ["emotion", "intent", "topicKeywords", "targetType"],
               additionalProperties: false,
             },
           },
@@ -182,13 +193,16 @@ export async function classifyThought(text) {
 
 Return:
 - emotion: the single best fit from the allowed list
-- intent: the single best fit from the allowed list  
+- intent: the single best fit from the allowed list
 - topicKeywords: 2-5 short lowercase words that capture the REAL subject. Similar thoughts must share overlapping keywords.
+- targetType: what the thought is actually about — "person" (a specific human: a crush, someone you love/miss/admire as a person), "work" (a creative work or performance: a movie, song, someone's acting/writing), "topic" (a subject/activity/thing, not a person), "self" (your own internal state, no distinct external subject), or "other" (doesn't clearly fit any of those).
 
 Examples:
-"i love ice cream" → craving, want, ["ice","cream","food"]
-"i miss my childhood" → nostalgia, reflection, ["childhood","memory","past"]
-"which team will win today" → excitement, question, ["sports","team","match"]`,
+"i love ice cream" → craving, want, ["ice","cream","food"], targetType: topic
+"i miss my childhood" → nostalgia, reflection, ["childhood","memory","past"], targetType: self
+"which team will win today" → excitement, question, ["sports","team","match"], targetType: topic
+"i love ana de armas" → craving, want, ["ana","armas"], targetType: person
+"i love ana de armas' performance in blade runner" → excitement, opinion, ["performance","acting","movie"], targetType: work`,
           },
           { role: "user", content: text },
         ],
@@ -214,6 +228,9 @@ Examples:
     const intent = VALID_INTENTS.includes(parsed.intent)
       ? parsed.intent
       : fallback.intent;
+    const targetType = VALID_TARGET_TYPES.includes(parsed.targetType)
+      ? parsed.targetType
+      : fallback.targetType;
 
     let topicKeywords = Array.isArray(parsed.topicKeywords)
       ? parsed.topicKeywords
@@ -227,7 +244,7 @@ Examples:
       topicKeywords = local.length >= 2 ? local : fallback.topicKeywords;
     }
 
-    return { emotion, intent, topicKeywords };
+    return { emotion, intent, topicKeywords, targetType };
   } catch (err) {
     console.log("[GROQ CLASSIFY] EXCEPTION:", err.message);
     return fallback;

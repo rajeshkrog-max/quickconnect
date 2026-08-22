@@ -18,6 +18,7 @@ import {
   logFlagAndCheckEscalation,
 } from "./moderation.js";
 import { moderateUsername, classifyThought } from "./groq.js";
+import { checkCrisis, logCrisisEvent } from "./crisis.js";
 
 dotenv.config();
 
@@ -456,7 +457,7 @@ app.post(
 
 // --- Submit a thought ---
 app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
-  const { text, emotion, intentType, topicKeywords } = req.body;
+  const { text, emotion, intentType, topicKeywords, targetType } = req.body;
   if (!text || text.length > 280) {
     return res.status(400).json({ error: "Thought must be 1-280 characters" });
   }
@@ -489,6 +490,22 @@ app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
       .json({ error: "Pick a username first", code: "USERNAME_REQUIRED" });
   }
 
+  // Crisis/distress gate — runs before this thought ever reaches the
+  // matching pool. Flagged users are never paired with anyone (distressed
+  // or not) and are shown a counselor link instead. This must stay ahead
+  // of submitThought() so a flagged thought never gets inserted into
+  // waiting_pool in the first place.
+  const crisis = await checkCrisis(text);
+  if (crisis.crisis) {
+    await logCrisisEvent(req.userId, text, crisis.source).catch((err) =>
+      console.error("[CRISIS LOG] failed:", err.message),
+    );
+    return res.json({
+      status: "support_redirect",
+      counselorUrl: process.env.COUNSELOR_URL || null,
+    });
+  }
+
   try {
     const result = await submitThought(
       req.userId,
@@ -496,6 +513,7 @@ app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
       emotion,
       intentType,
       topicKeywords,
+      targetType,
     );
 
     if (result.matched) {

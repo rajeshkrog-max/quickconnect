@@ -36,16 +36,24 @@ Update `API_BASE` in `main.js` before deploying.
 - Backend → Railway (connect repo, set the same env vars from `.env.example`
   in Railway's dashboard — never in Netlify's frontend env).
 
-## What's deliberately NOT built yet (by design, not oversight)
-- Embeddings-based topic matching (V1) — keyword overlap is V0, on purpose.
-- Emotion/intent ML classifier — `classify()` in `main.js` is a placeholder
-  regex; replace with the clarification-chip flow or a real model call.
-- Content moderation on messages — marked with a TODO in `server.js`,
-  must be added before any public/semi-public launch.
+## Current state (updated 2026-08-22 — see `docs/ROADMAP.md` for what's next)
+- Emotion/intent/target-type classification is live server-side
+  (`backend/groq.js`'s `classifyThought`, exposed via `POST /api/classify`)
+  — not a frontend placeholder.
+- Content moderation on chat messages is live (`backend/moderation.js`) —
+  tiered hard-block regex + Groq classification + repeat-offender
+  escalation, not a TODO.
+- Crisis/distress detection (`backend/crisis.js`) pulls a self-harm/risk
+  thought out of matching entirely and points the user to a counselor
+  link instead of pairing them with anyone.
+- Embeddings-based topic matching (V1) is still keyword overlap (V0), on
+  purpose — see `docs/MATCHING_ENGINE.md`.
 - College ID / phone OTP verification — `auth/device` endpoint currently
   just tracks an anonymous device ID. Add real verification before opening
   beyond a fully trusted closed group.
 - Audio/WebRTC — text chat only for now, per MVP scope.
+- Coins/payments, election-specific moderation, an AI in-chat hint layer,
+  and org "campaigns" are planned but not started — see `docs/ROADMAP.md`.
 
 ## Review workflow
 Copilot can autocomplete inside these files, but any new file or structural

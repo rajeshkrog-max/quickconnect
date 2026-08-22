@@ -43,6 +43,19 @@ Check every item before deploying to real users. This is not aspirational
       the frontend `maxlength` attribute — a modified client can bypass
       HTML attributes
 
+## Crisis / distress handling
+- [ ] Crisis check (`backend/crisis.js`'s `checkCrisis`) runs in
+      `/api/submit` before `submitThought()` — a flagged thought must
+      never reach `waiting_pool`
+- [ ] Tier-1 local pattern check (`hardCrisisCheck`) has no external
+      dependency — it is the actual safety net, not the LLM tier
+- [ ] A Groq outage degrades tier-2 nuance detection only; tier 1 still
+      runs unconditionally on every submission
+- [ ] Crisis signal never writes to `is_banned`/`ban_reason` — this is a
+      support path, not a moderation path
+- [ ] `crisis_flags` never stores raw thought text, only a hash — same
+      rule as `moderation_flags`
+
 ## Before every deploy
 - [ ] Run through this list again — it's cheap insurance, five minutes
       against a much worse afternoon later

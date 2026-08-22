@@ -17,7 +17,7 @@ export function hardBlockCheck(text) {
   return false;
 }
 
-function hashMessage(text) {
+export function hashMessage(text) {
   // Lightweight hash, not cryptographic — just enough to spot exact or
   // near-identical repeated text without storing raw content long-term.
   let hash = 0;

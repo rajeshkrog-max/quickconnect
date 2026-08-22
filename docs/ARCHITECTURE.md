@@ -31,8 +31,8 @@ See `SECURITY.md` for the full checklist.
 2. Server extracts keywords, scores against the waiting pool inside a
    single Postgres transaction using `FOR UPDATE SKIP LOCKED` — this is
    what prevents two simultaneous submissions from both claiming the same
-   candidate (see `MATCHING_ENGINE.md` for the full race-condition
-   walkthrough).
+   candidate (see `docs/MATCHING_ENGINE.md` for the full race-condition
+   walkthrough, the scoring formula, and the `targetType`/crisis gates).
 3. On match: server issues a short-lived signed room token to both users,
    creates a `sessions` row, notifies the waiting user over their
    `waiting:{userId}` socket room.
@@ -48,5 +48,9 @@ See `SECURITY.md` for the full checklist.
 V0 → keyword matching only (current state of this repo)
 V1 → replace `topicScore()` in `matching.js` with real embedding cosine
      similarity — the function signature stays the same on purpose
-V2 → replace the regex-based `classify()` in the frontend with a real
-     emotion/intent classifier or the clarification-chip flow
+
+Emotion/intent/target-type classification (what was originally scoped as
+V2, "a real classifier instead of a frontend regex") already shipped —
+it's server-side in `backend/groq.js`'s `classifyThought`, called from
+`POST /api/classify`. See `docs/ROADMAP.md` for what's actually next
+(coins, election-moderation, the AI hint layer, org campaigns).
