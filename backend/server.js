@@ -18,7 +18,7 @@ import {
   logFlagAndCheckEscalation,
 } from "./moderation.js";
 import { moderateUsername, classifyThought } from "./groq.js";
-import { checkSubmissionSafety, logCrisisEvent } from "./crisis.js";
+import { checkCrisis, logCrisisEvent } from "./crisis.js";
 
 dotenv.config();
 
@@ -457,7 +457,12 @@ app.post(
 
 // --- Submit a thought ---
 app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
-  const { text, emotion, intentType, topicKeywords, targetType } = req.body;
+  // emotion/intentType/topicKeywords/targetType from the client are used
+  // ONLY as an optimistic hint by nothing anymore — see the
+  // classification re-check below. A modified client could otherwise lie
+  // about its own text's classification to game matching or route around
+  // moderation, so none of it is trusted here.
+  const { text } = req.body;
   if (!text || text.length > 280) {
     return res.status(400).json({ error: "Thought must be 1-280 characters" });
   }
@@ -490,19 +495,12 @@ app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
       .json({ error: "Pick a username first", code: "USERNAME_REQUIRED" });
   }
 
-  // Safety gate — runs before this thought ever reaches the matching
-  // pool, and re-derives everything from the raw text itself server-side
-  // (never trusts the client-supplied emotion/intent/etc fields for
-  // this). Two independent outcomes:
-  // - crisis: pulled out of matching entirely, shown a counselor link.
-  // - explicit: rejected outright, never classified, never inserted into
-  //   waiting_pool, never matched. Content moderation previously only
-  //   ran on chat messages AFTER a match — a thought's own text had zero
-  //   moderation, which is how something like "i love girls boobs" could
-  //   reach another person as a "match" in the first place.
-  const safety = await checkSubmissionSafety(text);
-  if (safety.crisis) {
-    await logCrisisEvent(req.userId, text, safety.source).catch((err) =>
+  // Crisis gate first — instant regex, then a cheap dedicated LLM check.
+  // Pulled out of matching entirely, shown a counselor link, never
+  // reaches classification below.
+  const crisis = await checkCrisis(text);
+  if (crisis.crisis) {
+    await logCrisisEvent(req.userId, text, crisis.source).catch((err) =>
       console.error("[CRISIS LOG] failed:", err.message),
     );
     return res.json({
@@ -510,7 +508,17 @@ app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
       counselorUrl: process.env.COUNSELOR_URL || null,
     });
   }
-  if (safety.explicit) {
+
+  // Single authoritative classification, re-run server-side from the raw
+  // text every time — this IS the safety gate (via `flagged`) AND the
+  // actual input to matching, replacing whatever the client claimed.
+  // Doing both with one call guarantees the live typing hint and the
+  // real enforcement decision can never disagree, since they're the
+  // exact same function/prompt; before this, a thought could show a red
+  // "flagged" hint while typing and still get matched, because the
+  // submit-time check was a separate, differently-worded prompt.
+  const classification = await classifyThought(text);
+  if (classification.flagged) {
     // Deliberately vague — don't tell the client exactly what tripped
     // the filter, that just teaches people how to word around it.
     return res.status(400).json({
@@ -523,10 +531,10 @@ app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
     const result = await submitThought(
       req.userId,
       text,
-      emotion,
-      intentType,
-      topicKeywords,
-      targetType,
+      classification.emotion,
+      classification.intent,
+      classification.topicKeywords,
+      classification.targetType,
     );
 
     if (result.matched) {

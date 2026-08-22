@@ -920,16 +920,19 @@ function renderInputScreen() {
       return;
     }
 
-    // Debounced, real Groq classification — not a keyword guess. Only
-    // fires ~600ms after typing pauses, and reused at submit time (see
-    // submitThought) so this is the ONLY Groq call this thought costs,
-    // whether it fires once or several times while editing.
+    // Debounced, real Groq classification — not a keyword guess. Fires
+    // ~600ms after typing pauses. Purely a live hint for this screen —
+    // /api/submit independently re-classifies the raw text server-side
+    // as the authoritative source (never trusts this result), so this
+    // costs its own Groq call separate from submit's.
     const textAtDebounce = input.value;
     classifyDebounceTimer = setTimeout(async () => {
       const result = await classifyLive(textAtDebounce);
       if (result && input.value === textAtDebounce) {
+        // Don't show a mood label alongside a flagged/rejected thought —
+        // "craving" next to a red box sends a mixed signal.
+        moodChip.classList.toggle("show", !result.flagged);
         moodLabel.textContent = result.emotion;
-        moodChip.classList.add("show");
         // Cosmetic hint only — see the flagged comment in groq.js. The
         // actual block happens server-side at submit time regardless of
         // what this shows.
@@ -986,21 +989,11 @@ async function classifyLive(text) {
 }
 
 async function submitThought(text) {
-  // Reuse the debounced live-classify result if it's still fresh for
-  // this exact text (the common case — by the time someone hits Send,
-  // typing has usually settled and the chip already updated). Only
-  // falls back to a fresh call if there's no cached result yet, e.g.
-  // pasted text sent immediately before any debounce fired.
-  let classification =
-    lastClassifyResult.text === text ? lastClassifyResult : null;
-  if (!classification) {
-    classification = await classifyLive(text);
-  }
-  const emotion = classification?.emotion || "curiosity";
-  const intent = classification?.intent || "reflection";
-  const topicKeywords = classification?.topicKeywords || [];
-  const targetType = classification?.targetType || "other";
-
+  // /api/submit independently re-classifies the raw text server-side as
+  // the sole authority for both matching AND the safety gate — it does
+  // not read or trust any classification from this client, so there's
+  // nothing to compute or send here beyond the text itself. The live
+  // classify call above only ever drives this screen's mood chip/glow.
   renderWaitingScreen();
   isWaitingForMatch = true;
 
@@ -1012,13 +1005,7 @@ async function submitThought(text) {
       "Content-Type": "application/json",
       Authorization: `Bearer ${authToken}`,
     },
-    body: JSON.stringify({
-      text,
-      emotion,
-      intentType: intent,
-      topicKeywords,
-      targetType,
-    }),
+    body: JSON.stringify({ text }),
   });
 
   const data = await res.json();

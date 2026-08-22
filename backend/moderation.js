@@ -1,4 +1,5 @@
 import { pool } from "./db.js";
+import { ALL_EXPLICIT_PATTERNS } from "./vocabulary.js";
 
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
@@ -7,14 +8,12 @@ const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 // the fast-path check on the initial thought submission itself, not just
 // chat messages — a thought like "i love girls boobs" was reaching the
 // matching pool completely unmoderated before, since content moderation
-// previously only ran after two people were already matched. Starter
-// list only, not exhaustive — expand with product review as real
-// patterns of abuse show up; false negatives here are the real risk.
+// previously only ran after two people were already matched. The word
+// list itself lives in vocabulary.js so chat and thought-submission share
+// exactly one blocklist instead of drifting apart.
 const HARD_BLOCK_PATTERNS = [
-  /\b(sex|nude|nudes)\s*(pic|pics|photo|video|call)?\b/i,
+  ...ALL_EXPLICIT_PATTERNS,
   /\b\d{10}\b/, // raw 10-digit phone numbers — push contact-sharing to explicit user choice, not accidental leaks
-  /\b(boobs?|tits?|dick|penis|vagina|pussy|blowjob|handjob|hookup|onlyfans)\b/i,
-  /\bass\b/i, // word-boundary so this doesn't false-positive on "assignment"/"class"/etc.
 ];
 
 export function hardBlockCheck(text) {

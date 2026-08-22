@@ -218,13 +218,15 @@ Return:
 - intent: the single best fit from the allowed list
 - topicKeywords: 2-5 short lowercase words that capture the REAL subject. Similar thoughts must share overlapping keywords.
 - targetType: what the thought is actually about — "person" (a specific human: a crush, someone you love/miss/admire as a person), "work" (a creative work or performance: a movie, song, someone's acting/writing), "topic" (a subject/activity/thing, not a person), "self" (your own internal state, no distinct external subject), or "other" (doesn't clearly fit any of those).
-- flagged: true if the thought is sexual/vulgar, objectifies a person's body, or is clearly trying to solicit inappropriate contact rather than express a genuine feeling or interest. A normal romantic or affectionate statement (e.g. "I love my girlfriend", "I miss him") is flagged: false — only flag actual sexual/vulgar content.
+- flagged: true if the thought is sexual/vulgar, profane, objectifies a person's body, or shows signs of trying to solicit inappropriate contact rather than express a genuine feeling or interest — this covers explicit content AND the indirect/coded ways people try to get around a filter: pushing to move the conversation to WhatsApp/Instagram/phone, asking for pics/photos/selfies, "sugar daddy"/"sugar baby" or pay-for-attention framing, and sexual requests phrased as questions or jokes. Judge the actual intent of the sentence, not just individual words — profanity used as a genuine emotional expression ("this exam is fucking impossible") is still flagged: true (profanity has no place in a match-seeking thought regardless of intent), but a normal romantic or affectionate statement about a person (e.g. "I love my girlfriend", "I miss him") is flagged: false. Only flag actual explicit/vulgar/solicitation content, not ordinary romantic feelings.
 
 Examples:
 "i love ice cream" → craving, want, ["ice","cream","food"], targetType: topic, flagged: false
 "i miss my childhood" → nostalgia, reflection, ["childhood","memory","past"], targetType: self, flagged: false
 "which team will win today" → excitement, question, ["sports","team","match"], targetType: topic, flagged: false
 "i love ana de armas" → craving, want, ["ana","armas"], targetType: person, flagged: false
+"send me your insta id lets talk there" → want, plan, ["insta","talk","contact"], targetType: person, flagged: true
+"fuck me" → craving, want, ["explicit"], targetType: person, flagged: true
 "i love ana de armas' performance in blade runner" → excitement, opinion, ["performance","acting","movie"], targetType: work, flagged: false`,
           },
           { role: "user", content: text },

@@ -55,18 +55,35 @@ before 2026-08-22.
   session restores the room/timer/original-thought chips but not the
   live message transcript from before the reload — that would require
   actually storing messages, a bigger, separate decision.
-- **Thought-submission content moderation (real gap, now closed)** —
-  content moderation previously only ran on chat messages *after* a
-  match, meaning the initial "thought" text itself had zero moderation.
-  An explicit/vulgar thought (e.g. sexualizing a person) could reach the
-  matching pool and get shown to another person as a "you both think
-  alike" match. Fixed via `backend/crisis.js`'s `checkSubmissionSafety()`
-  — a combined tier-1 (instant regex, reused/expanded from
-  `moderation.js`'s `HARD_BLOCK_PATTERNS`) + tier-2 (single combined Groq
-  call judging both crisis-risk and explicit-content in one round-trip)
-  gate, re-derived from the raw text server-side every time — never
-  trusts anything the client claims about its own text. Rejected
-  submissions never reach classification or the matching pool.
+- **Thought-submission content moderation (real gap, now closed — v2)**
+  — content moderation previously only ran on chat messages *after* a
+  match; the initial "thought" text had zero moderation, so an
+  explicit/vulgar thought could reach another person as a "you both
+  think alike" match. First pass (2026-08-23 AM) added a separate
+  submit-time safety check, but that created a *second* bug: the live
+  typing hint (`classifyThought`'s `flagged` field) and the submit-time
+  gate were two independently-worded prompts that could disagree — e.g.
+  "fuck me" showed the red warning glow while typing but still got
+  matched, because the two checks judged it differently. Fixed properly
+  (2026-08-23 PM) by making `classifyThought` the single source of truth
+  for `flagged`, called both for the live hint (via `/api/classify`) and
+  re-run fresh server-side in `/api/submit` as the actual gate — same
+  function, same prompt, can't structurally disagree anymore. This also
+  closes a separate, previously-noted gap: `/api/submit` no longer
+  trusts *any* client-supplied emotion/intent/topicKeywords/targetType —
+  it re-classifies from the raw text every time and uses that for
+  matching too. **Cost trade-off, made knowingly:** this means
+  `/api/submit` always pays for a full classification call now (it
+  previously reused the client's cached one for free) — roughly doubles
+  Groq spend per submission. Chosen deliberately over the cheaper
+  option for the correctness guarantee.
+  New `backend/vocabulary.js` holds the shared tier-1 word/phrase list
+  (English profanity/explicit terms, Hindi/Hinglish slang, and
+  solicitation phrasing like pushing to WhatsApp/Instagram or "sugar
+  daddy" framing) — reused by both chat moderation and thought
+  submission instead of two separate narrow lists. Explicitly a living,
+  incomplete list; paired with the LLM tier for everything a word list
+  can't catch.
   **Deliberately not done in this pass:** no persistent logging of
   rejected-explicit-content events (unlike crisis events, which do log
   to `crisis_flags`) and no escalation/ban for repeat offenders — kept
@@ -91,9 +108,12 @@ before 2026-08-22.
   a single example with no framing; now shows two short example thoughts
   and says explicitly "type a genuine thought or feeling"), "Send it
   out" renamed to "Find my match", and a live green/red glow on the
-  input box while typing based on the new `flagged` field from
+  input box while typing based on the `flagged` field from
   `classifyThought` — cosmetic only, the actual moderation gate is the
-  independent server-side check above, not this.
+  server-side re-check above, not this. Also fixed: the mood chip
+  ("craving", etc.) no longer shows for a flagged thought — showing an
+  emotion label next to a red warning box was a confusing, contradictory
+  signal.
 
 ## Next
 

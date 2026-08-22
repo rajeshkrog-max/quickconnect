@@ -1,5 +1,5 @@
 import { pool } from "./db.js";
-import { hashMessage, hardBlockCheck } from "./moderation.js";
+import { hashMessage } from "./moderation.js";
 
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
@@ -21,16 +21,18 @@ export function hardCrisisCheck(text) {
   return CRISIS_PATTERNS.some((pattern) => pattern.test(text));
 }
 
-// Tier 2 — nuanced, async, single combined Groq call for both signals
-// (crisis risk and explicit/predatory content) so a submission only ever
-// costs one Groq round-trip, not two. Only reached if neither tier-1
-// check (hardCrisisCheck above, hardBlockCheck from moderation.js)
-// already caught it. Fails to "none"/"clean" on any error/timeout —
-// acceptable because both tier-1 checks already ran unconditionally
-// first, so an LLM outage degrades detection to "obvious cases only,"
-// never to "nothing at all."
-export async function detectSubmissionSafetyLLM(text) {
-  if (!GROQ_API_KEY) return { risk: "none", content: "clean" };
+// Tier 2 — nuanced, async, Groq-backed. Only reached if tier 1 didn't
+// already catch it. Fails to "none" on any error/timeout — acceptable
+// here because tier 1 already ran unconditionally first, so an LLM
+// outage degrades detection to "obvious phrasing only," never to
+// "nothing at all." This prompt only judges crisis risk — explicit/
+// predatory content judgment deliberately lives in one place only,
+// groq.js's classifyThought (flagged field), so the live typing hint and
+// the actual submit-time gate can never disagree the way two separate
+// prompts could (and did — see server.js's submit route for how it's
+// re-run server-side as the single source of truth).
+export async function detectCrisisSignalLLM(text) {
+  if (!GROQ_API_KEY) return { risk: "none" };
 
   try {
     const controller = new AbortController();
@@ -51,15 +53,12 @@ export async function detectSubmissionSafetyLLM(text) {
         response_format: {
           type: "json_schema",
           json_schema: {
-            name: "submission_safety_check",
+            name: "crisis_check",
             strict: true,
             schema: {
               type: "object",
-              properties: {
-                risk: { type: "string", enum: ["none", "distress"] },
-                content: { type: "string", enum: ["clean", "explicit"] },
-              },
-              required: ["risk", "content"],
+              properties: { risk: { type: "string", enum: ["none", "distress"] } },
+              required: ["risk"],
               additionalProperties: false,
             },
           },
@@ -68,7 +67,7 @@ export async function detectSubmissionSafetyLLM(text) {
           {
             role: "system",
             content:
-              'You screen a short first-person "thought" submitted to an anonymous matching app, before it is shown to anyone. Judge two independent things:\n- risk: "distress" ONLY for genuine self-harm/suicide ideation or crisis-level hopelessness (not just sadness, boredom, or a bad day) — otherwise "none".\n- content: "explicit" if the thought is sexual/vulgar, objectifies a person (e.g. focuses on someone\'s body sexually), or is clearly trying to solicit inappropriate contact rather than express a genuine feeling or interest — otherwise "clean". A normal romantic or affectionate statement about a person (e.g. "I love my girlfriend", "I miss him") is "clean", not "explicit" — only flag actual sexual/vulgar content.',
+              'You detect whether a short first-person thought from an anonymous matching app expresses active self-harm or suicide risk, or severe hopelessness/depression (not just sadness, boredom, or a bad day). Return risk:"distress" ONLY for genuine self-harm/suicide ideation or crisis-level hopelessness. Ordinary sadness, breakup pain, stress, or venting is risk:"none".',
           },
           { role: "user", content: text },
         ],
@@ -76,31 +75,21 @@ export async function detectSubmissionSafetyLLM(text) {
     });
     clearTimeout(timeout);
 
-    if (!res.ok) return { risk: "none", content: "clean" };
+    if (!res.ok) return { risk: "none" };
 
     const data = await res.json();
     const parsed = JSON.parse(data.choices?.[0]?.message?.content || "{}");
-    return {
-      risk: parsed.risk === "distress" ? "distress" : "none",
-      content: parsed.content === "explicit" ? "explicit" : "clean",
-    };
+    return { risk: parsed.risk === "distress" ? "distress" : "none" };
   } catch (err) {
-    console.log("[SUBMISSION SAFETY LLM] EXCEPTION:", err.message);
-    return { risk: "none", content: "clean" };
+    console.log("[CRISIS LLM] EXCEPTION:", err.message);
+    return { risk: "none" };
   }
 }
 
-// Single gate called from /api/submit before a thought is classified or
-// matched. Re-derives everything from the raw text server-side — never
-// trusts anything the client claims about its own text, same principle
-// as the rest of this app's trust boundary (see docs/ARCHITECTURE.md).
-export async function checkSubmissionSafety(text) {
-  if (hardCrisisCheck(text)) return { crisis: true, explicit: false, source: "pattern" };
-  if (hardBlockCheck(text)) return { crisis: false, explicit: true, source: "pattern" };
-  const llm = await detectSubmissionSafetyLLM(text);
-  if (llm.risk === "distress") return { crisis: true, explicit: false, source: "llm" };
-  if (llm.content === "explicit") return { crisis: false, explicit: true, source: "llm" };
-  return { crisis: false, explicit: false, source: "llm" };
+export async function checkCrisis(text) {
+  if (hardCrisisCheck(text)) return { crisis: true, source: "pattern" };
+  const llm = await detectCrisisSignalLLM(text);
+  return { crisis: llm.risk === "distress", source: "llm" };
 }
 
 // Observability only — a support signal, never a punitive one. This must
