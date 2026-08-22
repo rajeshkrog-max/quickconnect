@@ -38,8 +38,18 @@ function topicScore(keywordsA, keywordsB) {
   const setA = new Set(keywordsA);
   const setB = new Set(keywordsB);
   const intersection = [...setA].filter((w) => setB.has(w)).length;
-  if (intersection < 2) return 0;
   const union = new Set([...setA, ...setB]).size;
+
+  if (union === 0) return 0;
+
+  // Soft scoring for short thoughts (common in Gen-Z)
+  // Previously: intersection < 2 → hard 0. That killed matching.
+  if (intersection === 0) return 0;
+  if (intersection === 1) {
+    // Single strong shared keyword still gets partial credit
+    return Math.min(0.45, 1 / union);
+  }
+
   return intersection / union;
 }
 
@@ -59,7 +69,14 @@ function score(candidate, incoming) {
   const t = topicScore(candidate.keywords, incoming.keywords);
   const e = emotionScore(candidate.emotion, incoming.emotion);
   const i = candidate.intent_type === incoming.intent_type ? 1 : 0;
-  return { total: 0.5 * t + 0.3 * e + 0.2 * i, topic: t, emotion: e, intent: i };
+
+  // Slightly higher weight on topic for short real-time thoughts
+  return {
+    total: 0.55 * t + 0.25 * e + 0.20 * i,
+    topic: t,
+    emotion: e,
+    intent: i,
+  };
 }
 
 export async function submitThought(userId, rawText, emotion, intentType, topicKeywords) {

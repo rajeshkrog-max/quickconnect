@@ -8,12 +8,41 @@ console.log(
   GROQ_API_KEY?.length || 0,
 );
 
-export async function generateIcebreaker(textA, textB) {
-  console.log("[GROQ CALL] Starting icebreaker generation");
+const VALID_EMOTIONS = [
+  "curiosity",
+  "craving",
+  "nostalgia",
+  "boredom",
+  "excitement",
+  "anxiety",
+  "sadness",
+  "energetic",
+];
 
+const VALID_INTENTS = ["want", "reflection", "question", "opinion", "plan"];
+
+const STOPWORDS = new Set([
+  "i", "am", "is", "are", "a", "an", "the", "to", "for", "about", "or",
+  "someone", "something", "want", "talk", "looking", "my", "me", "we",
+  "you", "and", "in", "on", "of", "it", "this", "that", "with", "just",
+]);
+
+/**
+ * Always-available local keyword extraction.
+ * This is the backbone — matching must work even when Groq is down.
+ */
+function localKeywords(text) {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w && w.length > 1 && !STOPWORDS.has(w))
+    .slice(0, 6);
+}
+
+export async function generateIcebreaker(textA, textB) {
   if (!GROQ_API_KEY) {
-    console.log("[GROQ CALL] No API key found, using fallback immediately");
-    return `You're both thinking about something similar`;
+    return "You're both thinking about something similar";
   }
 
   try {
@@ -29,46 +58,32 @@ export async function generateIcebreaker(textA, textB) {
       signal: controller.signal,
       body: JSON.stringify({
         model: "openai/gpt-oss-20b",
-        reasoning_effort: "low",
+        temperature: 0.7,
+        max_tokens: 40,
         messages: [
           {
             role: "system",
             content:
-              "You write a single short, warm, fun caption (under 12 words) that highlights what two strangers' thoughts have in common, for a chat app. No quotes, no emojis, just plain text. Respond with ONLY the caption, nothing else — no explanation, no reasoning shown.",
+              "Write one short warm caption (under 12 words) that highlights what two strangers' thoughts have in common. No quotes, no emojis, only the caption.",
           },
           {
             role: "user",
-            content: `Person A thought: "${textA}"\nPerson B thought: "${textB}"`,
+            content: `Person A: "${textA}"\nPerson B: "${textB}"`,
           },
         ],
-        max_tokens: 300,
-        temperature: 0.8,
       }),
     });
     clearTimeout(timeout);
 
-    console.log("[GROQ CALL] Response status:", res.status);
     const data = await res.json();
-    console.log("[GROQ CALL] Raw response:", JSON.stringify(data));
-
     const caption = data.choices?.[0]?.message?.content?.trim();
-    return caption || `You're both thinking about something similar`;
+    return caption || "You're both thinking about something similar";
   } catch (err) {
-    console.log("[GROQ CALL] EXCEPTION:", err.message);
-    return `You're both thinking about something similar`;
+    console.log("[GROQ ICEBREAKER] EXCEPTION:", err.message);
+    return "You're both thinking about something similar";
   }
 }
 
-/**
- * Checks a proposed username for impersonation of real/public figures,
- * slurs, or other community-guideline violations. Runs AFTER the
- * uniqueness check (no point spending an API call on a name that's
- * already taken). Fails OPEN — same philosophy as classifyMessage() in
- * moderation.js: a Groq outage should never block someone from finishing
- * signup entirely.
- *
- * Returns: { blocked: boolean, reason: string, suggestions: string[] }
- */
 export async function moderateUsername(username) {
   if (!GROQ_API_KEY) return { blocked: false, reason: "", suggestions: [] };
 
@@ -85,13 +100,33 @@ export async function moderateUsername(username) {
       signal: controller.signal,
       body: JSON.stringify({
         model: "openai/gpt-oss-20b",
-        reasoning_effort: "low",
-        max_tokens: 250,
+        temperature: 0,
+        max_tokens: 120,
+        response_format: {
+          type: "json_schema",
+          json_schema: {
+            name: "username_moderation",
+            strict: true,
+            schema: {
+              type: "object",
+              properties: {
+                blocked: { type: "boolean" },
+                reason: { type: "string" },
+                suggestions: {
+                  type: "array",
+                  items: { type: "string" },
+                },
+              },
+              required: ["blocked", "reason", "suggestions"],
+              additionalProperties: false,
+            },
+          },
+        },
         messages: [
           {
             role: "system",
             content:
-              'You moderate usernames for an anonymous stranger-chat app. Block a username ONLY if it: impersonates a real, identifiable public figure (politician, celebrity, athlete, etc.), contains a slur or hate speech, or is sexually explicit. Do NOT block ordinary words, moods, objects, or made-up names, even if edgy or dark-sounding — this app is about anonymous thoughts, so introspective or moody names are normal and fine. Respond with ONLY raw JSON, no markdown fences, no explanation, in exactly this shape: {"blocked": true or false, "reason": "one short, friendly sentence explaining why, or empty string if not blocked", "suggestions": ["alt1","alt2","alt3"] (exactly 3 short lowercase alternative usernames in a similar anonymous/moody style if blocked, else empty array)}',
+              "You moderate usernames for an anonymous chat app. Block ONLY if it impersonates a real public figure, contains a slur, hate speech, or is sexually explicit. Do not block normal, moody, or made-up names. Return suggestions only when blocked.",
           },
           { role: "user", content: username },
         ],
@@ -100,10 +135,8 @@ export async function moderateUsername(username) {
     clearTimeout(timeout);
 
     const data = await res.json();
-    let raw = data.choices?.[0]?.message?.content?.trim() || "";
-    raw = raw.replace(/^```json\s*|```$/g, "").trim();
+    const parsed = JSON.parse(data.choices?.[0]?.message?.content || "{}");
 
-    const parsed = JSON.parse(raw);
     return {
       blocked: !!parsed.blocked,
       reason: typeof parsed.reason === "string" ? parsed.reason : "",
@@ -112,52 +145,30 @@ export async function moderateUsername(username) {
         : [],
     };
   } catch (err) {
-    console.log("[GROQ USERNAME CHECK] EXCEPTION:", err.message);
-    return { blocked: false, reason: "", suggestions: [] }; // fail open
+    console.log("[GROQ USERNAME] EXCEPTION:", err.message);
+    return { blocked: false, reason: "", suggestions: [] };
   }
 }
 
-const VALID_EMOTIONS = [
-  "curiosity",
-  "craving",
-  "nostalgia",
-  "boredom",
-  "excitement",
-  "anxiety",
-  "sadness",
-  "energetic",
-];
-const VALID_INTENTS = ["want", "reflection", "question", "opinion", "plan"];
-
 /**
- * The ONE shared classification call for a submitted thought. Reused for
- * TWO purposes so we only ever pay for it once per thought, not twice:
- *   1. The live "mood chip" shown while typing (frontend calls this,
- *      debounced, via POST /api/classify).
- *   2. The matching engine's topic signal — topicKeywords replaces the
- *      old naive extractKeywords() word-splitting in matching.js, since
- *      canonical topic tags (e.g. "economy", "india") overlap correctly
- *      between two differently-worded thoughts about the same subject,
- *      where raw stray words often don't.
- * The frontend caches the last result and reuses it at submit time
- * instead of calling this a second time, as long as the text hasn't
- * changed since — see main.js.
- *
- * Fails open with a neutral, honest result (not silently defaulting to
- * "curiosity" like the old regex classifier did) so a Groq outage
- * degrades gracefully instead of lying about what someone wrote.
+ * Core classification for matching.
+ * Uses Groq Structured Outputs (strict) + always has local keyword fallback.
+ * Matching must never receive empty keywords.
  */
 export async function classifyThought(text) {
+  const local = localKeywords(text);
+
   const fallback = {
     emotion: "curiosity",
     intent: "reflection",
-    topicKeywords: [],
+    topicKeywords: local.length >= 2 ? local : localKeywords(text + " thought"),
   };
+
   if (!GROQ_API_KEY) return fallback;
 
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3500);
+    const timeout = setTimeout(() => controller.abort(), 4000);
 
     const res = await fetch(GROQ_URL, {
       method: "POST",
@@ -168,16 +179,50 @@ export async function classifyThought(text) {
       signal: controller.signal,
       body: JSON.stringify({
         model: "openai/gpt-oss-20b",
-        reasoning_effort: "low",
-        max_tokens: 200,
+        temperature: 0.1,
+        max_tokens: 100,
+        response_format: {
+          type: "json_schema",
+          json_schema: {
+            name: "thought_classification",
+            strict: true,
+            schema: {
+              type: "object",
+              properties: {
+                emotion: {
+                  type: "string",
+                  enum: VALID_EMOTIONS,
+                },
+                intent: {
+                  type: "string",
+                  enum: VALID_INTENTS,
+                },
+                topicKeywords: {
+                  type: "array",
+                  items: { type: "string" },
+                  minItems: 2,
+                  maxItems: 5,
+                },
+              },
+              required: ["emotion", "intent", "topicKeywords"],
+              additionalProperties: false,
+            },
+          },
+        },
         messages: [
           {
             role: "system",
-            content: `You analyze a short thought submitted to an anonymous real-time matching app, mainly used by Indian college students (understand Hinglish, Indian cities, and Indian cultural/economic/social references accurately — don't treat them as unfamiliar). Extract exactly three things:
-1. "emotion" — the single closest-fit word from this exact list: ${VALID_EMOTIONS.join(", ")}. Be decisive and specific — do not default to "curiosity" unless the thought is genuinely about wondering/exploring something. A complaint is not curiosity. A plan is not curiosity. Pick whichever word actually fits best.
-2. "intent" — the single closest-fit word from this exact list: ${VALID_INTENTS.join(", ")}.
-3. "topicKeywords" — an array of 2 to 5 short lowercase canonical topic words capturing what the thought is REALLY about, not just words literally present in the text. Two different phrasings of the same underlying topic should produce OVERLAPPING keywords. Example: "where in the world is food cheapest" -> ["food","cost","travel"]. "Indian food is the best in a region with a lower economy" -> ["food","economy","india"]. "thinking about the Indian economy" -> ["india","economy"]. "which countries are doing better than India economically" -> ["india","economy","comparison"].
-Respond with ONLY raw JSON, no markdown fences, no explanation, in exactly this shape: {"emotion":"...","intent":"...","topicKeywords":["...","..."]}`,
+            content: `You classify short thoughts for an anonymous matching app used by Indian college students. Understand Hinglish and Indian context.
+
+Return:
+- emotion: the single best fit from the allowed list
+- intent: the single best fit from the allowed list  
+- topicKeywords: 2-5 short lowercase words that capture the REAL subject. Similar thoughts must share overlapping keywords.
+
+Examples:
+"i love ice cream" → craving, want, ["ice","cream","food"]
+"i miss my childhood" → nostalgia, reflection, ["childhood","memory","past"]
+"which team will win today" → excitement, question, ["sports","team","match"]`,
           },
           { role: "user", content: text },
         ],
@@ -185,9 +230,15 @@ Respond with ONLY raw JSON, no markdown fences, no explanation, in exactly this 
     });
     clearTimeout(timeout);
 
+    if (!res.ok) {
+      console.log("[GROQ CLASSIFY] HTTP", res.status);
+      return fallback;
+    }
+
     const data = await res.json();
-    let raw = data.choices?.[0]?.message?.content?.trim() || "";
-    raw = raw.replace(/^```json\s*|```$/g, "").trim();
+    const raw = data.choices?.[0]?.message?.content;
+    if (!raw) return fallback;
+
     const parsed = JSON.parse(raw);
 
     const emotion = VALID_EMOTIONS.includes(parsed.emotion)
@@ -196,16 +247,23 @@ Respond with ONLY raw JSON, no markdown fences, no explanation, in exactly this 
     const intent = VALID_INTENTS.includes(parsed.intent)
       ? parsed.intent
       : fallback.intent;
-    const topicKeywords = Array.isArray(parsed.topicKeywords)
+
+    let topicKeywords = Array.isArray(parsed.topicKeywords)
       ? parsed.topicKeywords
           .filter((k) => typeof k === "string" && k.trim())
           .map((k) => k.trim().toLowerCase())
           .slice(0, 5)
       : [];
 
+    // Critical: never allow empty or too-weak keywords
+    if (topicKeywords.length < 2) {
+      topicKeywords = local.length >= 2 ? local : fallback.topicKeywords;
+    }
+
     return { emotion, intent, topicKeywords };
   } catch (err) {
-    console.log("[GROQ CLASSIFY THOUGHT] EXCEPTION:", err.message);
-    return fallback; // fail open, honest neutral default
+    console.log("[GROQ CLASSIFY] EXCEPTION:", err.message);
+    return fallback;
   }
 }
+
