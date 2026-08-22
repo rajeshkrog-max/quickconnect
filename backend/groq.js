@@ -1,3 +1,5 @@
+import { extractKeywords } from "./keywords.js";
+
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 
@@ -21,25 +23,6 @@ const VALID_EMOTIONS = [
 
 const VALID_INTENTS = ["want", "reflection", "question", "opinion", "plan"];
 
-const STOPWORDS = new Set([
-  "i", "am", "is", "are", "a", "an", "the", "to", "for", "about", "or",
-  "someone", "something", "want", "talk", "looking", "my", "me", "we",
-  "you", "and", "in", "on", "of", "it", "this", "that", "with", "just",
-]);
-
-/**
- * Always-available local keyword extraction.
- * This is the backbone — matching must work even when Groq is down.
- */
-function localKeywords(text) {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .split(/\s+/)
-    .filter((w) => w && w.length > 1 && !STOPWORDS.has(w))
-    .slice(0, 6);
-}
-
 export async function generateIcebreaker(textA, textB) {
   if (!GROQ_API_KEY) {
     return "You're both thinking about something similar";
@@ -60,6 +43,7 @@ export async function generateIcebreaker(textA, textB) {
         model: "openai/gpt-oss-20b",
         temperature: 0.7,
         max_tokens: 40,
+        reasoning_effort: "low",
         messages: [
           {
             role: "system",
@@ -102,31 +86,12 @@ export async function moderateUsername(username) {
         model: "openai/gpt-oss-20b",
         temperature: 0,
         max_tokens: 120,
-        response_format: {
-          type: "json_schema",
-          json_schema: {
-            name: "username_moderation",
-            strict: true,
-            schema: {
-              type: "object",
-              properties: {
-                blocked: { type: "boolean" },
-                reason: { type: "string" },
-                suggestions: {
-                  type: "array",
-                  items: { type: "string" },
-                },
-              },
-              required: ["blocked", "reason", "suggestions"],
-              additionalProperties: false,
-            },
-          },
-        },
+        reasoning_effort: "low",
         messages: [
           {
             role: "system",
             content:
-              "You moderate usernames for an anonymous chat app. Block ONLY if it impersonates a real public figure, contains a slur, hate speech, or is sexually explicit. Do not block normal, moody, or made-up names. Return suggestions only when blocked.",
+              'You moderate usernames for an anonymous chat app. Block ONLY if it impersonates a real public figure, contains a slur, hate speech, or is sexually explicit. Do not block normal, moody, or made-up names. Return suggestions only when blocked. Respond with ONLY a JSON object, no other text, in this exact shape: {"blocked": boolean, "reason": string, "suggestions": string[]}.',
           },
           { role: "user", content: username },
         ],
@@ -156,12 +121,12 @@ export async function moderateUsername(username) {
  * Matching must never receive empty keywords.
  */
 export async function classifyThought(text) {
-  const local = localKeywords(text);
+  const local = extractKeywords(text);
 
   const fallback = {
     emotion: "curiosity",
     intent: "reflection",
-    topicKeywords: local.length >= 2 ? local : localKeywords(text + " thought"),
+    topicKeywords: local.length >= 2 ? local : extractKeywords(text + " thought"),
   };
 
   if (!GROQ_API_KEY) return fallback;
@@ -180,7 +145,8 @@ export async function classifyThought(text) {
       body: JSON.stringify({
         model: "openai/gpt-oss-20b",
         temperature: 0.1,
-        max_tokens: 100,
+        max_tokens: 300,
+        reasoning_effort: "low",
         response_format: {
           type: "json_schema",
           json_schema: {

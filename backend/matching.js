@@ -1,34 +1,8 @@
 import { pool } from "./db.js";
 import { generateIcebreaker } from "./groq.js";
+import { extractKeywords } from "./keywords.js";
 
 const THRESHOLD = Number(process.env.MATCH_THRESHOLD || 0.7);
-
-const STOPWORDS = new Set([
-  "i",
-  "am",
-  "is",
-  "are",
-  "a",
-  "an",
-  "the",
-  "to",
-  "for",
-  "about",
-  "or",
-  "someone",
-  "something",
-  "want",
-  "talk",
-  "looking",
-]);
-
-export function extractKeywords(text) {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, "")
-    .split(/\s+/)
-    .filter((w) => w && !STOPWORDS.has(w));
-}
 
 // Simple V0 topic score: keyword overlap (Jaccard similarity).
 // This gets replaced by embedding cosine similarity in V1 — the interface
