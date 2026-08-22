@@ -10,6 +10,19 @@ let userId;
 let currentRoomToken;
 let currentSessionId;
 let sessionEndAt;
+
+// Must be called on every path that ends a chat (end chat, report,
+// partner-ended, timer expiry). Without this, currentRoomToken stays set
+// to a dead session forever — and the socket "connect" handler below
+// unconditionally rejoins whatever currentRoomToken holds on every
+// reconnect (common on mobile: screen lock, backgrounded tab, network
+// switch). Left stale, that permanently breaks re-registering for a NEW
+// wait after a user's very first completed chat, since the stale-token
+// branch always wins over the "still waiting" branch.
+function leaveRoom() {
+  currentRoomToken = null;
+  currentSessionId = null;
+}
 let typingIndicatorTimeout;
 let isWaitingForMatch = false;
 // Caches the last live-classify result so submitThought() can reuse it
@@ -1071,13 +1084,32 @@ function clearWaitingTimers() {
   if (waitingElapsedInterval) clearInterval(waitingElapsedInterval);
 }
 
+// Best-effort cleanup call — the waiting_pool row also expires on its own
+// server-side, so a flaky mobile network here must never block the UI
+// from moving on. Without this timeout, a hung fetch (common on mobile —
+// screen lock, backgrounded tab, weak signal) left "Stop searching"/"Try
+// again" looking frozen until the user force-refreshed the page.
+async function cancelWaitOnServer() {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    await fetch(`${API_BASE}/api/cancel-wait`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${authToken}` },
+      signal: controller.signal,
+    });
+  } catch {
+    // Timed out or network error — fine, the row expires server-side on
+    // its own. The caller proceeds to the next screen regardless.
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function cancelWaiting() {
   clearWaitingTimers();
   isWaitingForMatch = false;
-  await fetch(`${API_BASE}/api/cancel-wait`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${authToken}` },
-  });
+  await cancelWaitOnServer();
   renderInputScreen();
 }
 
@@ -1134,10 +1166,7 @@ async function renderNoMatchScreen() {
     </div>
   `;
   document.getElementById("retryBtn").addEventListener("click", async () => {
-    await fetch(`${API_BASE}/api/cancel-wait`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${authToken}` },
-    });
+    await cancelWaitOnServer();
     renderInputScreen();
   });
   loadClusters();
@@ -1324,6 +1353,7 @@ function enterRoom(
       }),
     });
     alert("Reported. This conversation will end and our team will review it.");
+    leaveRoom();
     renderInputScreen();
   });
 
@@ -1336,6 +1366,7 @@ function enterRoom(
       },
       body: JSON.stringify({ sessionId: currentSessionId }),
     });
+    leaveRoom();
     renderInputScreen();
   });
 
@@ -1411,6 +1442,7 @@ function startTimer() {
         },
         body: JSON.stringify({ sessionId: currentSessionId }),
       });
+      leaveRoom();
       renderInputScreen();
     }
   };
@@ -1486,6 +1518,7 @@ async function init() {
 
   socket.on("sessionEnded", () => {
     alert("This conversation has ended.");
+    leaveRoom();
     renderInputScreen();
   });
 
@@ -1495,6 +1528,17 @@ async function init() {
 
   socket.on("messageSoftFlagged", (data) => {
     showSoftFlag(data.note);
+  });
+
+  // A joinRoom attempt fails when currentRoomToken points at an
+  // already-expired/ended session (see leaveRoom() above for how that
+  // normally gets avoided). Clearing it here is defense in depth: if it
+  // ever happens anyway, the NEXT reconnect falls through to the
+  // isWaitingForMatch branch instead of retrying the same dead token
+  // forever.
+  socket.on("error", (data) => {
+    console.warn("[socket error]", data?.message);
+    currentRoomToken = null;
   });
 
   // Socket.io rooms don't survive a reconnect — a dropped connection

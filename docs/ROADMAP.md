@@ -5,7 +5,7 @@ priorities don't need re-explaining from scratch next session. Update this
 file whenever scope changes; don't let it drift the way `README.md` did
 before 2026-08-22.
 
-## Now (in progress / just landed)
+## Now (shipped 2026-08-22/23, live in production)
 
 - **Crisis/distress routing** — a thought that reads as self-harm/suicide
   risk is pulled out of matching entirely and shown a link to the parent
@@ -18,6 +18,15 @@ before 2026-08-22.
 - **Ban-reason UX** — the ban screen now shows the real `ban_reason`
   instead of a generic message. Ban model itself stays
   permanent-pending-human-review, not auto-expiring (confirmed decision).
+- **Session-state hygiene fix** — `currentRoomToken`/`currentSessionId`
+  (`frontend/main.js`) were never cleared when a chat ended (end chat,
+  report, partner-ended, or timer expiry), so after a user's first
+  completed chat, every later socket reconnect (constant on mobile —
+  screen lock, backgrounded tab, network switch) tried to rejoin the dead
+  room instead of re-registering for a new match. Root-caused and fixed
+  via a `leaveRoom()` call on all four end-of-chat paths, plus a 5s
+  timeout on the "Stop searching"/"Try again" cleanup call so a hung
+  mobile network request can't freeze that button.
 
 ## Next
 
@@ -47,6 +56,32 @@ before 2026-08-22.
   flagged in code comments (`matching.js`) as the planned successor; the
   function signature (`(a, b) => 0..1`) is kept stable on purpose so this
   swap doesn't ripple elsewhere.
+
+## Scale readiness (before real launch — not needed for the current trial)
+
+Explicitly deferred by the product owner's own sequencing: get the
+feature set right for a small trial group first, then harden for volume.
+This is the concrete list for when that time comes — not a rewrite to do
+now.
+
+- **Confirm the database connection path.** `DATABASE_URL` currently
+  points at Supabase. Check whether it's using the direct connection
+  host (`db.<project>.supabase.co`) or the pooler/pgbouncer host
+  (`*.pooler.supabase.com`) — the direct path has a low connection cap
+  (Supabase's free tier is ~60 total), and `backend/db.js`'s `pg.Pool`
+  has no explicit `max` set (defaults to 10 per running instance). At
+  real concurrency this needs both a deliberate `max` and, almost
+  certainly, the pooler endpoint instead of the direct one.
+- **Retention for ever-growing tables.** `sweepFallback()` already
+  deletes stale `waiting_pool` rows after 2 minutes — that one's fine.
+  `sessions`, `moderation_flags`, and `crisis_flags` have no cleanup
+  policy at all and will grow forever. Not a problem at trial volume;
+  needs an actual retention/archival decision before real volume.
+- **Load-test the matching transaction.** `submitThought`'s `FOR UPDATE
+  SKIP LOCKED` transaction (see `docs/MATCHING_ENGINE.md`) is designed to
+  be race-safe, but it's only been exercised by manual two-user testing
+  so far — verify it actually holds up under real concurrent submission
+  volume before trusting it at scale.
 
 ## Why this order
 
