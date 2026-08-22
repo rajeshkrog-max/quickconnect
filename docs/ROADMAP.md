@@ -27,6 +27,14 @@ before 2026-08-22.
   via a `leaveRoom()` call on all four end-of-chat paths, plus a 5s
   timeout on the "Stop searching"/"Try again" cleanup call so a hung
   mobile network request can't freeze that button.
+- **Duplicate waiting_pool row fix** — `submitThought()` (`backend/matching.js`)
+  never removed a user's own previous unmatched row before inserting a
+  new one, so a page refresh, back-navigation, or resubmitting without
+  the proper cancel flow could leave two live rows for the same user —
+  and another user's match could bind to the stale one instead of their
+  actually-current thought. Fixed by deleting the caller's own unmatched
+  rows at the start of every `submitThought` transaction, guaranteeing
+  at most one live row per user at all times.
 
 ## Next
 

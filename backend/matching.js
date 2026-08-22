@@ -77,6 +77,14 @@ export async function submitThought(userId, rawText, emotion, intentType, topicK
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    // A user must never have more than one live row — otherwise a stale
+    // row from an earlier submission (page refresh, back button, a
+    // second submit without going through the proper cancel flow) can
+    // still be sitting there and get matched by someone else instead of
+    // this, the actually-current, thought. This is the fix for exactly
+    // that: whatever this user was previously waiting on is superseded
+    // the moment they submit again, full stop.
+    await client.query(`DELETE FROM waiting_pool WHERE user_id = $1 AND matched = false`, [userId]);
     const { rows: candidates } = await client.query(
       `SELECT wp.*, u.username AS candidate_username FROM waiting_pool wp JOIN users u ON u.id = wp.user_id
        WHERE wp.matched = false AND wp.user_id != $1
