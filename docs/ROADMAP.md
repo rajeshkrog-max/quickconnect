@@ -55,6 +55,45 @@ before 2026-08-22.
   session restores the room/timer/original-thought chips but not the
   live message transcript from before the reload — that would require
   actually storing messages, a bigger, separate decision.
+- **Thought-submission content moderation (real gap, now closed)** —
+  content moderation previously only ran on chat messages *after* a
+  match, meaning the initial "thought" text itself had zero moderation.
+  An explicit/vulgar thought (e.g. sexualizing a person) could reach the
+  matching pool and get shown to another person as a "you both think
+  alike" match. Fixed via `backend/crisis.js`'s `checkSubmissionSafety()`
+  — a combined tier-1 (instant regex, reused/expanded from
+  `moderation.js`'s `HARD_BLOCK_PATTERNS`) + tier-2 (single combined Groq
+  call judging both crisis-risk and explicit-content in one round-trip)
+  gate, re-derived from the raw text server-side every time — never
+  trusts anything the client claims about its own text. Rejected
+  submissions never reach classification or the matching pool.
+  **Deliberately not done in this pass:** no persistent logging of
+  rejected-explicit-content events (unlike crisis events, which do log
+  to `crisis_flags`) and no escalation/ban for repeat offenders — kept
+  schema-free for this round. If predatory submissions turn out to be a
+  recurring pattern rather than rare, add tracking + escalation as a
+  follow-up, mirroring `moderation.js`'s existing repeat-offender logic
+  for chat messages.
+- **Icebreaker generation likely-fix** — `generateIcebreaker` (`groq.js`)
+  was always falling back to the generic "You're both thinking about
+  something similar" caption instead of a real Groq-generated one.
+  Hypothesis, not confirmed via logs yet: `max_tokens: 40` combined with
+  `reasoning_effort: "low"` on this reasoning-capable model can exhaust
+  the token budget on internal reasoning before writing the actual
+  caption, leaving the completion empty — the same failure class already
+  fixed once for `classifyThought` (see git history). Bumped
+  `max_tokens` to 100 and dropped `reasoning_effort` for this call
+  (simple creative text, doesn't need it), and added logging for both an
+  HTTP failure and an empty completion so if this *isn't* the full fix,
+  Railway's logs will show exactly why on the very next real match
+  instead of needing another guess-and-deploy cycle.
+- **UX pass** — clearer input placeholder/hint for first-time users (was
+  a single example with no framing; now shows two short example thoughts
+  and says explicitly "type a genuine thought or feeling"), "Send it
+  out" renamed to "Find my match", and a live green/red glow on the
+  input box while typing based on the new `flagged` field from
+  `classifyThought` — cosmetic only, the actual moderation gate is the
+  independent server-side check above, not this.
 
 ## Next
 

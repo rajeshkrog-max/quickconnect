@@ -18,7 +18,7 @@ import {
   logFlagAndCheckEscalation,
 } from "./moderation.js";
 import { moderateUsername, classifyThought } from "./groq.js";
-import { checkCrisis, logCrisisEvent } from "./crisis.js";
+import { checkSubmissionSafety, logCrisisEvent } from "./crisis.js";
 
 dotenv.config();
 
@@ -490,19 +490,32 @@ app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
       .json({ error: "Pick a username first", code: "USERNAME_REQUIRED" });
   }
 
-  // Crisis/distress gate — runs before this thought ever reaches the
-  // matching pool. Flagged users are never paired with anyone (distressed
-  // or not) and are shown a counselor link instead. This must stay ahead
-  // of submitThought() so a flagged thought never gets inserted into
-  // waiting_pool in the first place.
-  const crisis = await checkCrisis(text);
-  if (crisis.crisis) {
-    await logCrisisEvent(req.userId, text, crisis.source).catch((err) =>
+  // Safety gate — runs before this thought ever reaches the matching
+  // pool, and re-derives everything from the raw text itself server-side
+  // (never trusts the client-supplied emotion/intent/etc fields for
+  // this). Two independent outcomes:
+  // - crisis: pulled out of matching entirely, shown a counselor link.
+  // - explicit: rejected outright, never classified, never inserted into
+  //   waiting_pool, never matched. Content moderation previously only
+  //   ran on chat messages AFTER a match — a thought's own text had zero
+  //   moderation, which is how something like "i love girls boobs" could
+  //   reach another person as a "match" in the first place.
+  const safety = await checkSubmissionSafety(text);
+  if (safety.crisis) {
+    await logCrisisEvent(req.userId, text, safety.source).catch((err) =>
       console.error("[CRISIS LOG] failed:", err.message),
     );
     return res.json({
       status: "support_redirect",
       counselorUrl: process.env.COUNSELOR_URL || null,
+    });
+  }
+  if (safety.explicit) {
+    // Deliberately vague — don't tell the client exactly what tripped
+    // the filter, that just teaches people how to word around it.
+    return res.status(400).json({
+      error: "That doesn't look like a genuine thought — try describing what's actually on your mind.",
+      code: "CONTENT_REJECTED",
     });
   }
 

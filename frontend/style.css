@@ -1358,6 +1358,19 @@ html, body {
   100% { background-position: 0% 50%; }
 }
 
+/* Live safety hint while typing — cosmetic only, the actual moderation
+   gate runs server-side regardless of this. Placed after .is-focused so
+   it wins when both classes are present (the status matters more than
+   the focus decoration). */
+.inp-input-shell.is-clean {
+  background: #34c77a;
+  box-shadow: 0 10px 26px -12px rgba(52, 199, 122, 0.45);
+}
+.inp-input-shell.is-flagged {
+  background: #e5484d;
+  box-shadow: 0 10px 26px -12px rgba(229, 72, 77, 0.45);
+}
+
 .inp-input-inner {
   background: var(--inp-white);
   border-radius: 20px;

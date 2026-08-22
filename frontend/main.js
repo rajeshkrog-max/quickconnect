@@ -63,6 +63,7 @@ let lastClassifyResult = {
   intent: null,
   topicKeywords: null,
   targetType: null,
+  flagged: null,
 };
 
 // ===== Intro / onboarding video slider =====
@@ -880,7 +881,7 @@ function renderInputScreen() {
           <div class="inp-input-shell" id="inpShell">
             <div class="inp-input-inner">
               <textarea id="thoughtInput" rows="2" maxlength="280"
-                placeholder="thinking about how nobody actually reads terms and conditions..."></textarea>
+                placeholder="e.g. missing home food right now, or nervous about tomorrow's exam..."></textarea>
               <div class="inp-input-footer">
                 <div class="inp-mood-chip" id="inpMoodChip"><span class="inp-dot"></span><span id="inpMoodLabel">curiosity</span></div>
                 <div class="inp-char-count" id="inpCharCount">0 / 280</div>
@@ -888,11 +889,11 @@ function renderInputScreen() {
             </div>
           </div>
 
-          <div class="inp-hint">Someone thinking something close to this gets matched with you in seconds.</div>
+          <div class="inp-hint">Type a genuine thought or feeling — someone thinking something close to it gets matched with you in seconds.</div>
         </div>
       </div>
     </div>
-    <button class="btn-primary inp-send-btn" id="sendBtn">Send it out</button>
+    <button class="btn-primary inp-send-btn" id="sendBtn">Find my match</button>
   `;
 
   const btn = document.getElementById("sendBtn");
@@ -915,6 +916,7 @@ function renderInputScreen() {
     clearTimeout(classifyDebounceTimer);
     if (len < 3) {
       moodChip.classList.remove("show");
+      shell.classList.remove("is-clean", "is-flagged");
       return;
     }
 
@@ -928,6 +930,11 @@ function renderInputScreen() {
       if (result && input.value === textAtDebounce) {
         moodLabel.textContent = result.emotion;
         moodChip.classList.add("show");
+        // Cosmetic hint only — see the flagged comment in groq.js. The
+        // actual block happens server-side at submit time regardless of
+        // what this shows.
+        shell.classList.toggle("is-flagged", !!result.flagged);
+        shell.classList.toggle("is-clean", !result.flagged);
       }
     }, 600);
   });
@@ -970,6 +977,7 @@ async function classifyLive(text) {
       intent: data.intent,
       topicKeywords: data.topicKeywords,
       targetType: data.targetType,
+      flagged: data.flagged,
     };
     return lastClassifyResult;
   } catch {
@@ -1018,6 +1026,13 @@ async function submitThought(text) {
     clearWaitingTimers();
     isWaitingForMatch = false;
     renderSupportScreen(data.counselorUrl);
+    return;
+  }
+  if (data.code === "CONTENT_REJECTED") {
+    clearWaitingTimers();
+    isWaitingForMatch = false;
+    alert(data.error);
+    renderInputScreen();
     return;
   }
   if (data.code === "ACCOUNT_SUSPENDED") {

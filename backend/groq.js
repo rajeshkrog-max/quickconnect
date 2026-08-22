@@ -48,8 +48,14 @@ export async function generateIcebreaker(textA, textB) {
       body: JSON.stringify({
         model: "openai/gpt-oss-20b",
         temperature: 0.7,
-        max_tokens: 40,
-        reasoning_effort: "low",
+        // 40 was too low for this reasoning-capable model — it can spend
+        // the whole token budget on internal reasoning tokens before
+        // writing the actual caption, leaving content empty even on a
+        // successful HTTP response. Same failure class already fixed
+        // once for classifyThought (see its max_tokens history). No
+        // reasoning_effort here either — this is a one-line creative
+        // caption, not a structured judgment call that benefits from it.
+        max_tokens: 100,
         messages: [
           {
             role: "system",
@@ -65,8 +71,16 @@ export async function generateIcebreaker(textA, textB) {
     });
     clearTimeout(timeout);
 
+    if (!res.ok) {
+      console.log("[GROQ ICEBREAKER] HTTP", res.status, await res.text());
+      return "You're both thinking about something similar";
+    }
+
     const data = await res.json();
     const caption = data.choices?.[0]?.message?.content?.trim();
+    if (!caption) {
+      console.log("[GROQ ICEBREAKER] Empty completion:", JSON.stringify(data));
+    }
     return caption || "You're both thinking about something similar";
   } catch (err) {
     console.log("[GROQ ICEBREAKER] EXCEPTION:", err.message);
@@ -134,6 +148,11 @@ export async function classifyThought(text) {
     intent: "reflection",
     topicKeywords: local.length >= 2 ? local : extractKeywords(text + " thought"),
     targetType: "other",
+    // Cosmetic default only — the real enforcement is the independent,
+    // server-side checkSubmissionSafety() in crisis.js, which never
+    // depends on Groq being up. This field only drives the live
+    // red/green input-box hint while typing.
+    flagged: false,
   };
 
   if (!GROQ_API_KEY) return fallback;
@@ -180,8 +199,11 @@ export async function classifyThought(text) {
                   type: "string",
                   enum: VALID_TARGET_TYPES,
                 },
+                flagged: {
+                  type: "boolean",
+                },
               },
-              required: ["emotion", "intent", "topicKeywords", "targetType"],
+              required: ["emotion", "intent", "topicKeywords", "targetType", "flagged"],
               additionalProperties: false,
             },
           },
@@ -196,13 +218,14 @@ Return:
 - intent: the single best fit from the allowed list
 - topicKeywords: 2-5 short lowercase words that capture the REAL subject. Similar thoughts must share overlapping keywords.
 - targetType: what the thought is actually about — "person" (a specific human: a crush, someone you love/miss/admire as a person), "work" (a creative work or performance: a movie, song, someone's acting/writing), "topic" (a subject/activity/thing, not a person), "self" (your own internal state, no distinct external subject), or "other" (doesn't clearly fit any of those).
+- flagged: true if the thought is sexual/vulgar, objectifies a person's body, or is clearly trying to solicit inappropriate contact rather than express a genuine feeling or interest. A normal romantic or affectionate statement (e.g. "I love my girlfriend", "I miss him") is flagged: false — only flag actual sexual/vulgar content.
 
 Examples:
-"i love ice cream" → craving, want, ["ice","cream","food"], targetType: topic
-"i miss my childhood" → nostalgia, reflection, ["childhood","memory","past"], targetType: self
-"which team will win today" → excitement, question, ["sports","team","match"], targetType: topic
-"i love ana de armas" → craving, want, ["ana","armas"], targetType: person
-"i love ana de armas' performance in blade runner" → excitement, opinion, ["performance","acting","movie"], targetType: work`,
+"i love ice cream" → craving, want, ["ice","cream","food"], targetType: topic, flagged: false
+"i miss my childhood" → nostalgia, reflection, ["childhood","memory","past"], targetType: self, flagged: false
+"which team will win today" → excitement, question, ["sports","team","match"], targetType: topic, flagged: false
+"i love ana de armas" → craving, want, ["ana","armas"], targetType: person, flagged: false
+"i love ana de armas' performance in blade runner" → excitement, opinion, ["performance","acting","movie"], targetType: work, flagged: false`,
           },
           { role: "user", content: text },
         ],
@@ -231,6 +254,7 @@ Examples:
     const targetType = VALID_TARGET_TYPES.includes(parsed.targetType)
       ? parsed.targetType
       : fallback.targetType;
+    const flagged = typeof parsed.flagged === "boolean" ? parsed.flagged : fallback.flagged;
 
     let topicKeywords = Array.isArray(parsed.topicKeywords)
       ? parsed.topicKeywords
@@ -244,7 +268,7 @@ Examples:
       topicKeywords = local.length >= 2 ? local : fallback.topicKeywords;
     }
 
-    return { emotion, intent, topicKeywords, targetType };
+    return { emotion, intent, topicKeywords, targetType, flagged };
   } catch (err) {
     console.log("[GROQ CLASSIFY] EXCEPTION:", err.message);
     return fallback;
