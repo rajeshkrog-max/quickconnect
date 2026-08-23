@@ -48,14 +48,18 @@ export async function generateIcebreaker(textA, textB) {
       body: JSON.stringify({
         model: "openai/gpt-oss-20b",
         temperature: 0.7,
-        // 40 was too low for this reasoning-capable model — it can spend
-        // the whole token budget on internal reasoning tokens before
-        // writing the actual caption, leaving content empty even on a
-        // successful HTTP response. Same failure class already fixed
-        // once for classifyThought (see its max_tokens history). No
-        // reasoning_effort here either — this is a one-line creative
-        // caption, not a structured judgment call that benefits from it.
-        max_tokens: 100,
+        // Confirmed via production logs (not a guess): at max_tokens:100
+        // with no reasoning_effort set, this model burned 98 of 100 tokens
+        // on its internal reasoning trace alone, got cut off before ever
+        // writing to `content`, and the reasoning trace itself shows it had
+        // literally composed the answer ("So caption: 'Both craving
+        // delicious pizza in...'") right before running out of budget.
+        // Removing reasoning_effort earlier didn't reduce reasoning, it
+        // likely let the model reason MORE by removing the one constraint
+        // that was capping it — restoring "low" and giving real headroom
+        // beyond the ~98 tokens actually observed.
+        reasoning_effort: "low",
+        max_tokens: 200,
         messages: [
           {
             role: "system",
@@ -148,10 +152,13 @@ export async function classifyThought(text) {
     intent: "reflection",
     topicKeywords: local.length >= 2 ? local : extractKeywords(text + " thought"),
     targetType: "other",
-    // Cosmetic default only — the real enforcement is the independent,
-    // server-side checkSubmissionSafety() in crisis.js, which never
-    // depends on Groq being up. This field only drives the live
-    // red/green input-box hint while typing.
+    // Fails open on error/outage by design (consistent with every other
+    // Groq call in this app) — but the real backstop for the worst inputs
+    // is server.js's hardBlockCheck(text), which runs BEFORE this call and
+    // doesn't depend on Groq at all. That ordering matters: a thought bad
+    // enough to make the model refuse (HTTP 400 instead of JSON) hits this
+    // fallback too, so this can never be the only thing standing between
+    // explicit content and the matching pool.
     flagged: false,
   };
 

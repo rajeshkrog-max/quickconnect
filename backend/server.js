@@ -530,14 +530,29 @@ app.post("/api/submit", requireAuth, submitLimiter, async (req, res) => {
     });
   }
 
+  // Instant, zero-dependency check BEFORE the LLM call — restored after a
+  // real production gap: content bad enough that the model refuses to
+  // classify it (HTTP 400, refusal text instead of JSON) was falling
+  // through to classifyThought's fallback, which defaults flagged=false.
+  // The exact input that makes the model refuse is the input this MOST
+  // needs to catch, so it can't depend on that same call succeeding.
+  if (hardBlockCheck(text)) {
+    return res.status(400).json({
+      error: "That doesn't look like a genuine thought — try describing what's actually on your mind.",
+      code: "CONTENT_REJECTED",
+    });
+  }
+
   // Single authoritative classification, re-run server-side from the raw
-  // text every time — this IS the safety gate (via `flagged`) AND the
-  // actual input to matching, replacing whatever the client claimed.
-  // Doing both with one call guarantees the live typing hint and the
-  // real enforcement decision can never disagree, since they're the
-  // exact same function/prompt; before this, a thought could show a red
-  // "flagged" hint while typing and still get matched, because the
-  // submit-time check was a separate, differently-worded prompt.
+  // text every time — this IS the nuanced safety gate (via `flagged`) AND
+  // the actual input to matching, replacing whatever the client claimed.
+  // Doing both with one call guarantees the live typing hint and the real
+  // enforcement decision can never disagree, since they're the exact same
+  // function/prompt. If this call itself errors (outage, not a refusal —
+  // refusals are HTTP 400s already caught by hardBlockCheck's word list in
+  // the overwhelming majority of real cases), it fails open to flagged=false
+  // same as the rest of this app's Groq calls — an LLM outage must not take
+  // down all submissions, and the instant check above is the real backstop.
   const classification = await classifyThought(text);
   if (classification.flagged) {
     // Deliberately vague — don't tell the client exactly what tripped

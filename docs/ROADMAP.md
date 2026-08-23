@@ -131,6 +131,32 @@ before 2026-08-22.
   a user-chosen exploration affordance, a different UX purpose than the
   automatic, invisible fallback sweep.
 
+- **Safety-gate fail-open bug, found from production logs, now closed.**
+  After consolidating explicit-content detection onto `classifyThought`
+  alone (see the "one authoritative safety check" entry above), a real
+  production log showed the model *refusing* to classify a thought
+  (HTTP 400, "I'm sorry, but I can't help with that" instead of JSON) —
+  and `groq.js`'s error handling fails open to `flagged: false` on any
+  HTTP error. The exact input bad enough to make the model refuse was
+  the input most likely to sail through. Restored `hardBlockCheck(text)`
+  (the instant, zero-dependency word-list check) as a tier-1 gate in
+  `/api/submit`, running before `classifyThought` — same fail-safe
+  principle already used correctly for crisis detection, just missing
+  here after today's earlier consolidation. `classifyThought`'s own
+  fallback still fails open on error (consistent with every other Groq
+  call in this app — an outage shouldn't take down all submissions);
+  the tier-1 check is what makes that safe.
+- **Icebreaker fix, confirmed via production logs, not a guess this time.**
+  The earlier max_tokens bump (40→100) wasn't enough — Railway logs showed
+  this model burning 98 of 100 tokens on internal reasoning alone with
+  `reasoning_effort` unset, getting cut off before writing to `content`,
+  with the actual caption visible mid-reasoning-trace ("So caption: 'Both
+  craving delicious pizza in...'") right before running out of budget.
+  Removing `reasoning_effort` earlier likely made this worse, not better,
+  by removing the one constraint capping reasoning length. Restored
+  `reasoning_effort: "low"` and bumped `max_tokens` to 200 for real
+  headroom beyond the ~98 tokens actually observed.
+
 ## Next
 
 - **Election/political-derail moderation** — `backend/moderation.js`
