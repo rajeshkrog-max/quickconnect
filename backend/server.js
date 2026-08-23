@@ -25,6 +25,15 @@ dotenv.config();
 const app = express();
 const httpServer = createServer(app);
 
+// Required for accurate per-IP rate limiting: this app runs behind Railway's
+// proxy (and Cloudflare in front of that, per docs/ARCHITECTURE.md). Without
+// this, req.ip resolves to the proxy's address for every request, not the
+// real client, silently making any IP-keyed rate limiter useless (or worse,
+// bucketing every user together). `1` trusts exactly one hop — correct for
+// Railway's own edge. If Cloudflare is confirmed to add a second hop in
+// front of Railway for this deployment, bump to `2`.
+app.set("trust proxy", 1);
+
 // CORS locked to your exact frontend domain — never use "*" in production.
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "http://localhost:5173";
 app.use(cors({ origin: ALLOWED_ORIGIN }));
@@ -32,6 +41,18 @@ app.use(express.json());
 
 const io = new Server(httpServer, {
   cors: { origin: ALLOWED_ORIGIN },
+});
+
+// Rate limit device auth — this is the one write endpoint with no logged-in
+// user yet (it's what ISSUES the JWT), so it can't be keyed by userId like
+// the others below; keyed by IP instead (see trust proxy above). Without
+// this, anyone could loop it with a fresh random deviceId for unlimited,
+// free `users` row creation and token issuance.
+const deviceAuthLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 10,
+  keyGenerator: (req) => req.ip,
+  message: { error: "Too many attempts — slow down and try again shortly." },
 });
 
 // Rate limit submissions — prevents one device from spamming the matching
@@ -68,7 +89,7 @@ const classifyLimiter = rateLimit({
 // The client generates a UUID once and stores it locally. This endpoint
 // just ensures a `users` row exists for it. Swap in real phone-OTP or
 // college-ID verification here later without changing anything downstream.
-app.post("/api/auth/device", async (req, res) => {
+app.post("/api/auth/device", deviceAuthLimiter, async (req, res) => {
   const { deviceId } = req.body;
   if (!deviceId) return res.status(400).json({ error: "deviceId required" });
 
