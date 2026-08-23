@@ -156,6 +156,41 @@ before 2026-08-22.
   by removing the one constraint capping reasoning length. Restored
   `reasoning_effort: "low"` and bumped `max_tokens` to 200 for real
   headroom beyond the ~98 tokens actually observed.
+- **Client-side match-timeout left the server-side waiting_pool row
+  alive, stranding matched users.** The 35s auto-timeout
+  (`renderNoMatchScreen`, `frontend/main.js`) never called
+  `/api/cancel-wait`, unlike the explicit "Stop searching" button — so a
+  user's thought could still get paired by the fallback sweep (window:
+  25s, shorter than the client's 35s patience) or another user's submit
+  *after* the client had already shown "No exact match yet" and torn
+  down its poll interval / `isWaitingForMatch` flag. Found from a live
+  report: a mobile submission matched successfully against a thought
+  typed in a second session, but that second session stayed stuck on
+  the no-match screen forever, deaf to its own match. Fixed by having
+  the timeout call `cancelWaitOnServer()` too (fire-and-forget, same as
+  the explicit path), so giving up client-side and server-side happen
+  together.
+- **Crisis detector (tier 2) was silently failing open on every real
+  call, not just a missed phrase.** Found from a live report — a user
+  wrote "i am not feeling good i am done" and was routed into matching
+  instead of the support screen. Root cause: `detectCrisisSignalLLM`'s
+  `max_tokens: 20` (`backend/crisis.js`) was too small for this model's
+  `reasoning_effort: "low"` trace to ever reach the JSON output, so
+  every real call hit HTTP 400 (empty `failed_generation`) and fell
+  through the existing fail-open path to `risk: "none"` — the exact
+  same root cause as the icebreaker bug above, just never applied to
+  this file. Confirmed directly against Groq: at 20 tokens, 9/9 test
+  phrases (including genuine crisis language) 400'd; at 150, 9/9
+  classified correctly, with no regressions on ordinary
+  sadness/venting. Fixed by bumping to `max_tokens: 150`. Also hardened
+  tier 1 with two more idioms ("i'm done", "nothing matters") as
+  defense-in-depth so this can't fully depend on the LLM tier again —
+  deliberately left out "what's the point" (too common in mundane
+  grumbling like "what's the point of this meeting"; left to tier 2's
+  context-awareness, verified it handles that correctly). **Open gap,
+  not code:** `COUNSELOR_URL` still isn't set, so even a correctly
+  detected crisis currently shows the support screen with no actual
+  link out.
 
 ## Next
 
