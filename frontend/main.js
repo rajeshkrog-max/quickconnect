@@ -1176,6 +1176,14 @@ function renderSupportScreen(counselorUrl) {
 async function renderNoMatchScreen() {
   clearWaitingTimers();
   isWaitingForMatch = false;
+  // The auto-timeout used to leave the server-side waiting_pool row alive
+  // (only the explicit "Stop searching" button called this) — a later
+  // fallback-sweep match could still pair it after this client had already
+  // stopped polling/listening, stranding the user on this screen forever
+  // even though they were actually matched. Not awaited: this is
+  // best-effort cleanup, same as cancelWaiting(), and must never delay the
+  // screen from showing.
+  cancelWaitOnServer();
   app.innerHTML = `
     <div class="wait-root">
       <div class="wait-mesh">
