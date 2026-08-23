@@ -2312,3 +2312,252 @@ html, body {
   color: var(--text-primary);
   font-weight: 500;
 }
+
+/* ===== Ambient echoes — no-match screen, shown when there's no live
+   cluster to join. Reuses .wait-cluster-swatch/.wait-cluster-empty from
+   the cluster chips above; not tappable, unlike those. ===== */
+.echo-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 15px;
+  border-radius: 16px;
+  background: var(--inp-white);
+  border: 1px solid var(--inp-line);
+}
+.echo-text {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--inp-ink);
+}
+.echo-text b {
+  color: var(--inp-ink);
+}
+
+/* ===== Breathing wait animation — replaces the old pulsing-rings orb in
+   renderWaitingScreen(). Original blob/face, not the reference image. ===== */
+.breathe-cue {
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-size: 20px;
+  color: var(--inp-ink);
+  margin-bottom: 28px;
+  min-height: 26px;
+  transition: opacity 0.5s ease;
+}
+.breathe-blob-wrap {
+  position: relative;
+  width: 150px;
+  height: 150px;
+  margin-bottom: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.breathe-blob {
+  width: 118px;
+  height: 118px;
+  background: linear-gradient(150deg, var(--inp-coral), var(--inp-lavender) 55%, var(--inp-teal-bright));
+  border-radius: 42% 58% 65% 35% / 45% 45% 55% 55%;
+  animation: breatheScale 4.6s ease-in-out infinite, breatheMorph 9.2s ease-in-out infinite;
+  box-shadow: 0 20px 40px -16px rgba(255, 138, 101, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.breathe-face {
+  width: 50px;
+  height: 30px;
+}
+@keyframes breatheScale {
+  0%, 100% { transform: scale(0.86); }
+  50% { transform: scale(1.08); }
+}
+@keyframes breatheMorph {
+  0%, 100% { border-radius: 42% 58% 65% 35% / 45% 45% 55% 55%; }
+  50% { border-radius: 58% 42% 38% 62% / 55% 62% 38% 45%; }
+}
+
+/* ===== First-time example chips — input screen, first visit only ===== */
+.chip-row-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--inp-ink-faint);
+  margin-bottom: 10px;
+}
+.example-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.ex-chip {
+  padding: 9px 13px;
+  border-radius: 100px;
+  background: var(--inp-white);
+  border: 1px solid var(--inp-line);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--inp-ink-soft);
+  cursor: pointer;
+  transition: border-color 150ms ease, transform 100ms ease;
+}
+.ex-chip:active {
+  transform: scale(0.96);
+}
+.ex-chip:hover {
+  border-color: rgba(15, 110, 86, 0.35);
+}
+
+/* ===== Icebreaker reveal overlay — sits on top of the already-rendered
+   chat room (see enterRoom() in main.js), auto-dismisses. Absolutely
+   positioned within .chat-root, which is already position:relative. ===== */
+.reveal-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  background: var(--inp-cream);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 24px 20px;
+  border-radius: 20px;
+}
+.reveal-label {
+  text-align: center;
+  font-family: "SF Mono", "JetBrains Mono", monospace;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--inp-ink-faint);
+  margin-bottom: 18px;
+}
+.thought-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.tchip {
+  padding: 13px 15px;
+  border-radius: 16px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  opacity: 0;
+  animation: chipIn 0.6s ease forwards;
+}
+.tchip.mine {
+  align-self: flex-end;
+  max-width: 82%;
+  background: linear-gradient(135deg, rgba(15, 110, 86, 0.12), rgba(29, 158, 117, 0.08));
+  border: 1px solid rgba(15, 110, 86, 0.25);
+  border-bottom-right-radius: 4px;
+  animation-delay: 0.1s;
+}
+.tchip.theirs {
+  align-self: flex-start;
+  max-width: 82%;
+  background: linear-gradient(135deg, rgba(232, 115, 74, 0.1), rgba(255, 138, 101, 0.06));
+  border: 1px solid rgba(232, 115, 74, 0.22);
+  border-bottom-left-radius: 4px;
+  animation-delay: 0.7s;
+}
+@keyframes chipIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.tlabel {
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  opacity: 0.7;
+  margin-bottom: 3px;
+}
+.tchip.mine .tlabel { color: var(--inp-teal); }
+.tchip.theirs .tlabel { color: #c45c32; }
+.ice-banner {
+  opacity: 0;
+  animation: chipIn 0.6s ease forwards;
+  animation-delay: 1.3s;
+  padding: 13px 15px;
+  border-radius: 16px;
+  background: linear-gradient(100deg, rgba(255, 138, 101, 0.14), rgba(167, 139, 250, 0.14));
+  border: 1px solid rgba(167, 139, 250, 0.25);
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--inp-ink-soft);
+}
+.ice-continue {
+  margin-top: 18px;
+  width: 100%;
+  padding: 14px;
+  border-radius: 12px;
+  border: none;
+  background: var(--inp-ink);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  opacity: 0;
+  animation: chipIn 0.5s ease forwards;
+  animation-delay: 1.9s;
+  cursor: pointer;
+}
+
+/* ===== Chat ending ritual — renderChatEndScreen() in main.js ===== */
+.mood-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 20px 0;
+}
+.mood-chip {
+  padding: 9px 15px;
+  border-radius: 100px;
+  background: var(--inp-white);
+  border: 1px solid var(--inp-line);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--inp-ink-soft);
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease, color 150ms ease;
+}
+.mood-chip.picked {
+  background: var(--inp-teal);
+  border-color: var(--inp-teal);
+  color: #fff;
+}
+.thanks-card {
+  background: var(--inp-white);
+  border: 1px solid var(--inp-line);
+  border-radius: 16px;
+  padding: 14px;
+  margin-bottom: 14px;
+}
+.thanks-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--inp-ink);
+  margin-bottom: 8px;
+}
+.thanks-btn {
+  width: 100%;
+  padding: 11px;
+  border-radius: 10px;
+  border: 1px dashed var(--inp-line-strong);
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--inp-ink-soft);
+  cursor: pointer;
+}
+.thanks-btn.sent {
+  border: 1px solid var(--inp-teal);
+  background: var(--inp-teal-soft);
+  color: var(--inp-teal);
+  cursor: default;
+}

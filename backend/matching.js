@@ -160,6 +160,51 @@ export async function getClusterCounts() {
   return counts.filter((c) => Number(c.count) >= 2).map((c) => ({ emotion: c.emotion, count: Number(c.count), topWords: topWordsByEmotion[c.emotion] || [] }));
 }
 
+// Ambient "proof of life" signal for the no-match screen's echoes and the
+// input screen's live pill — same privacy shape as getClusterCounts
+// (aggregate emotion + top keywords + count, never raw text), just widened
+// from "currently waiting right now" to a rolling window so it still says
+// something true even when the live waiting pool is empty.
+export async function getActivityPulse() {
+  const { rows: counts } = await pool.query(
+    `SELECT emotion, COUNT(*) as count FROM waiting_pool
+     WHERE created_at > now() - interval '6 hours' GROUP BY emotion ORDER BY count DESC LIMIT 5`,
+  );
+  const { rows: wordRows } = await pool.query(
+    `SELECT emotion, keyword, COUNT(*) as freq FROM (
+       SELECT emotion, unnest(keywords) as keyword FROM waiting_pool
+       WHERE created_at > now() - interval '6 hours'
+     ) t GROUP BY emotion, keyword ORDER BY emotion, freq DESC`,
+  );
+  const topWordsByEmotion = {};
+  for (const row of wordRows) {
+    (topWordsByEmotion[row.emotion] ||= []);
+    if (topWordsByEmotion[row.emotion].length < 3) topWordsByEmotion[row.emotion].push(row.keyword);
+  }
+  const echoes = counts.map((c) => ({
+    emotion: c.emotion,
+    count: Number(c.count),
+    topWords: topWordsByEmotion[c.emotion] || [],
+  }));
+
+  const { rows: hourRows } = await pool.query(
+    `SELECT COUNT(*) as count FROM waiting_pool WHERE created_at > now() - interval '1 hour'`,
+  );
+  const { rows: onlineRows } = await pool.query(
+    `SELECT COUNT(*) as count FROM users WHERE is_online = true AND deleted_at IS NULL`,
+  );
+  const { rows: matchRows } = await pool.query(
+    `SELECT COUNT(*) as count FROM sessions WHERE started_at > now() - interval '1 hour'`,
+  );
+
+  return {
+    echoes,
+    thoughtsLastHour: Number(hourRows[0].count),
+    onlineNow: Number(onlineRows[0].count),
+    matchesLastHour: Number(matchRows[0].count),
+  };
+}
+
 export async function claimCluster(userId, targetEmotion) {
   const client = await pool.connect();
   try {

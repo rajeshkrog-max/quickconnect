@@ -109,6 +109,16 @@ function hasSeenPhone() {
   return localStorage.getItem(PHONE_SEEN_KEY) === "1";
 }
 
+// Gates the first-visit example chips on the input screen — once this
+// device has ever submitted a real thought, the blank-page prompt isn't
+// needed anymore. Set in submitThought() on the first successful submit,
+// never unset. Device-local only, same as the other qc_seen_* flags above.
+const HAS_SUBMITTED_KEY = "qc_has_submitted";
+
+function hasSubmittedBefore() {
+  return localStorage.getItem(HAS_SUBMITTED_KEY) === "1";
+}
+
 function renderIntro(onComplete) {
   const overlay = document.createElement("div");
   overlay.id = "introOverlay";
@@ -853,7 +863,25 @@ async function renderSettings() {
   });
 }
 
+const EXAMPLE_THOUGHTS = [
+  "Missing home food right now",
+  "Nervous about tomorrow",
+  "Obsessed with a new show",
+  "Can't stop overthinking",
+];
+
+let inpPulseTickerInterval;
+
 function renderInputScreen() {
+  if (inpPulseTickerInterval) clearInterval(inpPulseTickerInterval);
+  const showExamples = !hasSubmittedBefore();
+  const examplesHtml = showExamples
+    ? `<div class="chip-row-label">Not sure what counts? try one of these</div>
+       <div class="example-chips" id="exampleChips">
+         ${EXAMPLE_THOUGHTS.map((t) => `<div class="ex-chip" data-text="${escapeHtml(t)}">${escapeHtml(t)}</div>`).join("")}
+       </div>`
+    : "";
+
   app.innerHTML = `
     <div class="inp-root">
       <div class="inp-mesh">
@@ -864,7 +892,7 @@ function renderInputScreen() {
 
       <div class="inp-content">
         <div class="inp-topbar">
-          <div class="inp-live-pill"><span class="inp-live-dot"></span>Anonymous &amp; live</div>
+          <div class="inp-live-pill" id="inpLivePill"><span class="inp-live-dot"></span><span id="inpLiveText">Anonymous &amp; live</span></div>
           <span id="settingsIcon" class="inp-settings-btn">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="3"></circle>
@@ -877,6 +905,8 @@ function renderInputScreen() {
           <div class="inp-brand-mark">QuickConnect</div>
           <div class="inp-headline">What's on your mind?</div>
           <div class="inp-subline">Let's find who's <span class="inp-accent">thinking the same</span>.</div>
+
+          ${examplesHtml}
 
           <div class="inp-input-shell" id="inpShell">
             <div class="inp-input-inner">
@@ -952,6 +982,64 @@ function renderInputScreen() {
   document
     .getElementById("settingsIcon")
     .addEventListener("click", renderSettings);
+
+  if (showExamples) {
+    document.querySelectorAll(".ex-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        input.value = chip.dataset.text;
+        input.focus();
+        // Re-run the exact same path a real keystroke would — char count,
+        // classify debounce, send-button ready state — nothing duplicated.
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    });
+  }
+
+  loadInputPulse();
+}
+
+// Best-effort, non-blocking — the screen is fully usable before this
+// resolves. Only overwrites the default "Anonymous & live" text once real
+// signal exists; a quiet app should never claim otherwise.
+async function loadInputPulse() {
+  const liveText = document.getElementById("inpLiveText");
+  if (!liveText) return;
+  try {
+    const res = await fetch(`${API_BASE}/api/clusters`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+    const data = await res.json();
+    const lines = [];
+    if (data.thoughtsLastHour > 0) {
+      lines.push(`${data.thoughtsLastHour} thought${data.thoughtsLastHour === 1 ? "" : "s"} shared in the last hour`);
+    }
+    if (data.onlineNow > 0) {
+      lines.push(`${data.onlineNow} ${data.onlineNow === 1 ? "person" : "people"} here right now`);
+    }
+    if (data.matchesLastHour > 0) {
+      lines.push(`${data.matchesLastHour} match${data.matchesLastHour === 1 ? "" : "es"} in the last hour`);
+    }
+    if (lines.length === 0 || !document.getElementById("inpLiveText")) return; // stay on the honest default; screen may have already navigated away
+
+    let i = 0;
+    liveText.textContent = lines[0];
+    if (lines.length > 1) {
+      inpPulseTickerInterval = setInterval(() => {
+        i = (i + 1) % lines.length;
+        const el = document.getElementById("inpLiveText");
+        if (!el) return;
+        el.style.opacity = 0;
+        setTimeout(() => {
+          const stillEl = document.getElementById("inpLiveText");
+          if (!stillEl) return;
+          stillEl.textContent = lines[i];
+          stillEl.style.opacity = 1;
+        }, 250);
+      }, 3800);
+    }
+  } catch {
+    // Network hiccup — the default "Anonymous & live" text stays put.
+  }
 }
 
 let classifyDebounceTimer;
@@ -996,6 +1084,7 @@ async function submitThought(text) {
   // classify call above only ever drives this screen's mood chip/glow.
   renderWaitingScreen();
   isWaitingForMatch = true;
+  localStorage.setItem(HAS_SUBMITTED_KEY, "1");
 
   socket.emit("waitForMatch", userId);
 
@@ -1044,6 +1133,7 @@ async function submitThought(text) {
 let waitingPollInterval;
 let waitingTimeoutId;
 let waitingElapsedInterval;
+let breatheCueInterval;
 
 function renderWaitingScreen() {
   app.innerHTML = `
@@ -1054,11 +1144,15 @@ function renderWaitingScreen() {
         <div class="wait-blob wait-blob-3"></div>
       </div>
       <div class="wait-content">
-        <div class="wait-orb-wrap">
-          <div class="wait-orb-ring"></div>
-          <div class="wait-orb-ring"></div>
-          <div class="wait-orb-ring"></div>
-          <div class="wait-orb-core"></div>
+        <div class="breathe-cue" id="breatheCue">Breathe in</div>
+        <div class="breathe-blob-wrap">
+          <div class="breathe-blob">
+            <svg class="breathe-face" viewBox="0 0 56 34" fill="none">
+              <path d="M8 14 Q14 22 20 14" stroke="#20242b" stroke-width="3" stroke-linecap="round"/>
+              <path d="M36 14 Q42 22 48 14" stroke="#20242b" stroke-width="3" stroke-linecap="round"/>
+              <path d="M17 26 Q28 34 39 26" stroke="#20242b" stroke-width="3" stroke-linecap="round"/>
+            </svg>
+          </div>
         </div>
         <div class="wait-headline">Looking for your match</div>
         <div class="wait-sub">Someone thinking something close to yours is out there. This usually takes just a few seconds.</div>
@@ -1071,6 +1165,22 @@ function renderWaitingScreen() {
   document
     .getElementById("cancelWaitBtn")
     .addEventListener("click", cancelWaiting);
+
+  // Cosmetic breathing prompt, synced to the CSS scale animation's 4.6s
+  // cycle (see .breathe-blob in style.css). Purely decorative — does not
+  // touch matching, polling, or the timeout below.
+  const breatheWords = ["Breathe in", "Breathe out"];
+  let breatheIdx = 0;
+  const cueEl = document.getElementById("breatheCue");
+  breatheCueInterval = setInterval(() => {
+    breatheIdx = (breatheIdx + 1) % breatheWords.length;
+    if (!cueEl) return;
+    cueEl.style.opacity = 0;
+    setTimeout(() => {
+      cueEl.textContent = breatheWords[breatheIdx];
+      cueEl.style.opacity = 1;
+    }, 260);
+  }, 4600);
 
   // Cosmetic elapsed-time counter only — purely visual, does not affect
   // matching, polling, or the timeout below in any way.
@@ -1113,6 +1223,7 @@ function clearWaitingTimers() {
   if (waitingPollInterval) clearInterval(waitingPollInterval);
   if (waitingTimeoutId) clearTimeout(waitingTimeoutId);
   if (waitingElapsedInterval) clearInterval(waitingElapsedInterval);
+  if (breatheCueInterval) clearInterval(breatheCueInterval);
 }
 
 // Best-effort cleanup call — the waiting_pool row also expires on its own
@@ -1173,6 +1284,65 @@ function renderSupportScreen(counselorUrl) {
     .addEventListener("click", renderInputScreen);
 }
 
+const END_MOODS = ["Warm", "Real", "Funny", "Awkward"];
+
+// Shown after a chat ends normally (End chat, timer runs out, or the
+// partner ended/timed out) — not after a report, in either direction (see
+// the three call sites: endChatBtn, startTimer, and the sessionEnded
+// socket handler). The mood tap is purely reflective, never sent
+// anywhere. "Send thanks" is a best-effort ephemeral socket relay (see
+// server.js's sendThanks handler) — never stored, never guaranteed
+// delivery, same non-persistence rule as chat messages themselves.
+function renderChatEndScreen(roomTokenForThanks) {
+  app.innerHTML = `
+    <div class="wait-root">
+      <div class="wait-mesh">
+        <div class="wait-blob wait-blob-1"></div>
+        <div class="wait-blob wait-blob-2"></div>
+        <div class="wait-blob wait-blob-3"></div>
+      </div>
+      <div class="wait-content wait-nomatch-content">
+        <div class="wait-nomatch-header">
+          <div class="wait-nomatch-title">That's time</div>
+          <div class="wait-nomatch-sub">How did this one feel?</div>
+        </div>
+        <div class="mood-row" id="moodRow">
+          ${END_MOODS.map((m) => `<div class="mood-chip" data-mood="${escapeHtml(m)}">${escapeHtml(m)}</div>`).join("")}
+        </div>
+        <div class="thanks-card">
+          <div class="thanks-title">Want them to know it mattered?</div>
+          <button class="thanks-btn" id="thanksBtn">Send anonymous thanks</button>
+        </div>
+        <div class="wait-spacer"></div>
+        <button class="btn-primary wait-retry-btn" id="endScreenDoneBtn">Back to Dhi</button>
+      </div>
+    </div>
+  `;
+
+  document.querySelectorAll(".mood-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      document.querySelectorAll(".mood-chip").forEach((c) => c.classList.remove("picked"));
+      chip.classList.add("picked");
+    });
+  });
+
+  const thanksBtn = document.getElementById("thanksBtn");
+  if (roomTokenForThanks) {
+    thanksBtn.addEventListener("click", () => {
+      socket.emit("sendThanks", { roomToken: roomTokenForThanks });
+      thanksBtn.textContent = "✓ Anonymous thanks sent";
+      thanksBtn.classList.add("sent");
+      thanksBtn.disabled = true;
+    });
+  } else {
+    thanksBtn.disabled = true;
+  }
+
+  document
+    .getElementById("endScreenDoneBtn")
+    .addEventListener("click", renderInputScreen);
+}
+
 async function renderNoMatchScreen() {
   clearWaitingTimers();
   isWaitingForMatch = false;
@@ -1220,7 +1390,7 @@ async function loadClusters() {
   const data = await res.json();
 
   if (!data.clusters || data.clusters.length === 0) {
-    container.innerHTML = `<div class="wait-cluster-empty">No one else waiting right now</div>`;
+    renderEchoes(container, data.echoes);
     return;
   }
 
@@ -1241,6 +1411,41 @@ async function loadClusters() {
     `;
     chip.addEventListener("click", () => tapCluster(c.emotion));
     container.appendChild(chip);
+  });
+}
+
+const ECHO_PHRASES = {
+  curiosity: "wondering about",
+  craving: "craving",
+  nostalgia: "thinking back on",
+  boredom: "restless about",
+  excitement: "excited about",
+  anxiety: "anxious about",
+  sadness: "missing",
+  energetic: "hyped about",
+};
+
+// Shown when nobody's live in the waiting pool right now. Unlike the
+// cluster chips above, these aren't tappable/actionable — they're just
+// honest, aggregate proof the app is actually used, drawn from
+// getActivityPulse's rolling 6-hour window instead of only this instant.
+// Never raw text, same privacy shape as the cluster chips.
+function renderEchoes(container, echoes) {
+  if (!echoes || echoes.length === 0) {
+    container.innerHTML = `<div class="wait-cluster-empty">No one else waiting right now</div>`;
+    return;
+  }
+  container.innerHTML = "";
+  echoes.forEach((e) => {
+    const card = document.createElement("div");
+    card.className = "echo-card";
+    const phrase = ECHO_PHRASES[e.emotion] || "thinking about";
+    const words = e.topWords && e.topWords.length ? e.topWords.join(", ") : e.emotion;
+    card.innerHTML = `
+      <span class="wait-cluster-swatch"></span>
+      <div class="echo-text"><b>${e.count} ${e.count === 1 ? "person was" : "people were"}</b> ${escapeHtml(phrase)} ${escapeHtml(words)} recently</div>
+    `;
+    container.appendChild(card);
   });
 }
 
@@ -1328,10 +1533,49 @@ function enterRoom(
     </div>
   `;
 
+  // Icebreaker reveal — a brief staged moment (your thought, their
+  // thought, then the caption connecting them) shown on top of the
+  // already-fully-rendered chat room underneath, not a replacement for
+  // it. If either original text is missing, skip it entirely rather than
+  // risk a broken reveal — the real chat underneath is unaffected either
+  // way, and nothing about the socket/message wiring below depends on
+  // this overlay existing.
   // Flash the partner's username at the top so both people know who
-  // they're connected with — auto-hides after a few seconds.
-  if (partnerUsername) {
-    showPartnerStatus(`Connected with ${partnerUsername}`, true);
+  // they're connected with — auto-hides after a few seconds. Deferred
+  // until the reveal (below) actually dismisses when one is shown, since
+  // the reveal's opaque background would otherwise hide this toast the
+  // whole time it's up.
+  const flashPartnerStatus = () => {
+    if (partnerUsername) showPartnerStatus(`Connected with ${partnerUsername}`, true);
+  };
+
+  if (myText && partnerText) {
+    const chatRootEl = document.querySelector(".chat-root");
+    if (chatRootEl) {
+      const overlay = document.createElement("div");
+      overlay.className = "reveal-overlay";
+      overlay.innerHTML = `
+        <div class="reveal-label">Found someone</div>
+        <div class="thought-pair">
+          <div class="tchip mine"><span class="tlabel">You said</span>${escapeHtml(myText)}</div>
+          <div class="tchip theirs"><span class="tlabel">They said</span>${escapeHtml(partnerText)}</div>
+        </div>
+        <div class="ice-banner">💭 ${escapeHtml(icebreaker)}</div>
+        <button class="ice-continue" id="revealContinueBtn">Say hi</button>
+      `;
+      chatRootEl.appendChild(overlay);
+      const dismissReveal = () => {
+        overlay.remove();
+        flashPartnerStatus();
+      };
+      const continueBtn = document.getElementById("revealContinueBtn");
+      if (continueBtn) continueBtn.addEventListener("click", dismissReveal);
+      setTimeout(dismissReveal, 4200);
+    } else {
+      flashPartnerStatus();
+    }
+  } else {
+    flashPartnerStatus();
   }
 
   // Original thoughts as distinct chips
@@ -1405,8 +1649,13 @@ function enterRoom(
       body: JSON.stringify({ sessionId: currentSessionId }),
     });
     weInitiatedEnd = true;
+    // Captured before leaveRoom() nulls currentRoomToken — the closing
+    // screen's "send thanks" button still needs it, even though the
+    // socket itself stays in the session room regardless of this local
+    // bookkeeping (Socket.IO room membership isn't tied to these vars).
+    const roomTokenForThanks = currentRoomToken;
     leaveRoom();
-    renderInputScreen();
+    renderChatEndScreen(roomTokenForThanks);
   });
 
   startTimer();
@@ -1482,8 +1731,9 @@ function startTimer() {
         body: JSON.stringify({ sessionId: currentSessionId }),
       });
       weInitiatedEnd = true;
+      const roomTokenForThanks = currentRoomToken;
       leaveRoom();
-      renderInputScreen();
+      renderChatEndScreen(roomTokenForThanks);
     }
   };
   const interval = setInterval(tick, 1000);
@@ -1572,8 +1822,32 @@ async function init() {
       timeout: "This chat's time ran out.",
     };
     alert(messages[data?.reason] || data?.reason || "This conversation has ended.");
+    const roomTokenForThanks = currentRoomToken;
     leaveRoom();
-    renderInputScreen();
+    // No closing ritual after a report, either direction — "want to say
+    // thanks?" reads wrong right after someone reported the conversation.
+    if (data?.reason === "reported") {
+      renderInputScreen();
+    } else {
+      renderChatEndScreen(roomTokenForThanks);
+    }
+  });
+
+  // Best-effort, ephemeral — never stored, may arrive on any screen since
+  // the partner could still be on the chat while this user has already
+  // moved to the closing ritual. Appended straight to <body> with fixed
+  // positioning so it doesn't depend on .chat-root still being on screen.
+  socket.on("thanksReceived", () => {
+    const toast = document.createElement("div");
+    toast.className = "chat-connect-toast show";
+    toast.style.position = "fixed";
+    toast.style.top = "12px";
+    toast.style.left = "50%";
+    toast.style.transform = "translateX(-50%)";
+    toast.style.zIndex = "50";
+    toast.textContent = "They said thanks for that chat";
+    document.body.appendChild(toast);
+    setTimeout(() => toast.remove(), 3200);
   });
 
   socket.on("messageBlocked", (data) => {

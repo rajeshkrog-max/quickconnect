@@ -11,6 +11,7 @@ import {
   sweepFallback,
   getClusterCounts,
   claimCluster,
+  getActivityPulse,
 } from "./matching.js";
 import {
   hardBlockCheck,
@@ -265,9 +266,14 @@ app.post("/api/end-session", requireAuth, async (req, res) => {
 });
 
 // --- Live cluster counts, aggregated only — never individual messages ---
+// Also carries the activity pulse (echoes + rolling counts) used by the
+// no-match screen's "proof of life" list and the input screen's live pill —
+// same aggregate-only privacy shape, bundled onto this existing endpoint
+// rather than adding a second route for it.
 app.get("/api/clusters", requireAuth, async (req, res) => {
   const clusters = await getClusterCounts();
-  res.json({ clusters });
+  const pulse = await getActivityPulse();
+  res.json({ clusters, ...pulse });
 });
 
 // --- Tap a chip: attempt an atomic claim within that cluster ---
@@ -388,14 +394,31 @@ app.post("/api/report", requireAuth, async (req, res) => {
 });
 
 // --- Right to erasure: real deletion, not a support ticket ---
+// Found live (2026-08-23): device_id = NULL here violates the column's
+// NOT NULL constraint (schema.sql: device_id TEXT UNIQUE NOT NULL) and
+// threw an unhandled Postgres error inside an async Express 4 handler —
+// nothing catches that, so it crashed the entire process. On Railway,
+// that means ANY single user tapping "delete my account" took the whole
+// backend down for everyone. Fixed by setting device_id to a unique
+// tombstone value (id is already the primary key, so this is guaranteed
+// unique) instead of NULL — satisfies the constraint and still severs
+// the link to the real device_id, so that device can register fresh.
+// try/catch added defensively so a future DB-level surprise here fails
+// this one request instead of the whole server, same pattern already
+// used by /api/username and /api/report below.
 app.delete("/api/account", requireAuth, async (req, res) => {
-  await pool.query(
-    `UPDATE users SET deleted_at = now(), device_id = NULL, auth_identifier = NULL,
-     username = 'deleted_user_' || substring(id::text, 1, 8), is_banned = true
-     WHERE id = $1`,
-    [req.userId],
-  );
-  res.json({ ok: true });
+  try {
+    await pool.query(
+      `UPDATE users SET deleted_at = now(), device_id = 'deleted_' || id::text, auth_identifier = NULL,
+       username = 'deleted_user_' || substring(id::text, 1, 8), is_banned = true
+       WHERE id = $1`,
+      [req.userId],
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Couldn't delete account, try again" });
+  }
 });
 
 // --- Fallback: check if a match already happened even if the socket
@@ -658,6 +681,20 @@ io.on("connection", (socket) => {
     } catch {
       // Non-critical — a bad/expired token here just means no typing
       // indicator shows, not worth surfacing an error for.
+    }
+  });
+
+  // Anonymous "thanks" at the end of a chat — ephemeral, best-effort relay
+  // only, same non-persistence rule as chat messages themselves (never
+  // written to the database). A no-op if the partner's socket is no
+  // longer in this room (already closed the tab, session long over) —
+  // this is a nice-to-have closing gesture, not a guaranteed delivery.
+  socket.on("sendThanks", ({ roomToken }) => {
+    try {
+      const payload = jwt.verify(roomToken, process.env.JWT_SECRET);
+      socket.to(`session:${payload.sessionId}`).emit("thanksReceived");
+    } catch {
+      // Expired/invalid token — same as the typing handler, silently ignore.
     }
   });
 
