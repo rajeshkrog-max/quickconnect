@@ -14,7 +14,16 @@ const CRISIS_PATTERNS = [
   /\bsuicid(e|al)\b/i,
   /\b(self.?harm|cutting myself|hurt myself)\b/i,
   /\bno reason to (live|go on)\b/i,
-  /\bcan'?t (go on|do this anymore)\b/i,
+  /\bcan'?t (go on|do this anymore|take (it|this) anymore|handle (it|this) anymore)\b/i,
+  // Added 2026-08-23 after the tier-2 LLM was found silently failing open
+  // (see max_tokens comment below) - these idioms are common enough real
+  // crisis phrasing that they shouldn't depend on the LLM tier at all.
+  // ("what's the point" deliberately left out - too common in mundane
+  // grumbling, e.g. "what's the point of this meeting" - the now-fixed
+  // tier 2 LLM correctly distinguishes that from real hopelessness using
+  // context a regex can't see.)
+  /\bi'?m done\b|\bi am done\b/i,
+  /\bnothing matters (anymore)?\b/i,
 ];
 
 export function hardCrisisCheck(text) {
@@ -48,7 +57,15 @@ export async function detectCrisisSignalLLM(text) {
       body: JSON.stringify({
         model: "openai/gpt-oss-20b",
         temperature: 0,
-        max_tokens: 20,
+        // Was 20 - starved this model's reasoning_effort:"low" trace of
+        // room to ever reach the actual JSON output, so every real call
+        // hit HTTP 400 (empty failed_generation) and fell through to
+        // risk:"none" below - the crisis detector was silently a no-op in
+        // production. Confirmed via direct Groq calls: at 20 tokens, 9/9
+        // test phrases (including genuine crisis language) 400'd; at 150,
+        // 9/9 classified correctly. Same root cause already fixed once in
+        // groq.js's icebreaker call - this file just never got the memo.
+        max_tokens: 150,
         reasoning_effort: "low",
         response_format: {
           type: "json_schema",
