@@ -107,6 +107,16 @@ export async function submitThought(userId, rawText, emotion, intentType, topicK
   } catch (err) { await client.query("ROLLBACK"); throw err; } finally { client.release(); }
 }
 
+// Fallback bar for the sweep below — deliberately lower than the tight-match
+// THRESHOLD and topic-only, not blended with emotion/intent. Real case that
+// forced this: two people both mentioning "pizza" and "chandrapur" scored
+// craving vs curiosity (0.3 in EMOTION_MATRIX) and were never even compared
+// on topic, because the old fallback bucketed strictly by exact emotion
+// label. After this long a wait, sharing a real concrete subject is a
+// stronger, more human reason to connect two strangers than matching mood
+// labels exactly — see docs/MATCHING_ENGINE.md.
+const FALLBACK_TOPIC_THRESHOLD = 0.3;
+
 export async function sweepFallback(windowSeconds) {
   const client = await pool.connect();
   try {
@@ -114,9 +124,30 @@ export async function sweepFallback(windowSeconds) {
     await client.query(`UPDATE sessions SET ended_at = now(), end_reason = 'timeout' WHERE ended_at IS NULL AND started_at < now() - interval '20 minutes'`);
     await client.query("BEGIN");
     const { rows: expired } = await client.query(`SELECT wp.*, u.username FROM waiting_pool wp JOIN users u ON u.id = wp.user_id WHERE wp.matched = false AND u.is_banned = false AND wp.created_at < now() - ($1 || ' seconds')::interval FOR UPDATE SKIP LOCKED`, [windowSeconds]);
-    const byEmotion = {}; for (const row of expired) { (byEmotion[row.emotion] ||= []).push(row); }
+
+    // Greedy max-topic pairing: repeatedly pair whichever two remaining
+    // people currently share the most concrete overlap, until no pair left
+    // clears the bar. O(n^2) per round — trivial at trial-scale pool sizes.
+    const remaining = [...expired];
     const results = [];
-    for (const emotion in byEmotion) { const group = byEmotion[emotion]; while (group.length >= 2) { const a = group.pop(); const b = group.pop(); await client.query(`UPDATE waiting_pool SET matched = true WHERE id IN ($1, $2)`, [a.id, b.id]); const icebreaker = await generateIcebreaker(a.raw_text, b.raw_text); const { rows } = await client.query(`INSERT INTO sessions (user_a_id, user_b_id, match_type, icebreaker) VALUES ($1, $2, 'cluster', $3) RETURNING *`, [a.user_id, b.user_id, icebreaker]); results.push({ session: rows[0], userA: a.user_id, userB: b.user_id, userAUsername: a.username, userBUsername: b.username, userAText: a.raw_text, userBText: b.raw_text }); } }
+    while (remaining.length >= 2) {
+      let best = null;
+      for (let i = 0; i < remaining.length; i++) {
+        for (let j = i + 1; j < remaining.length; j++) {
+          const t = topicScore(remaining[i].keywords, remaining[j].keywords);
+          if (!best || t > best.score) best = { i, j, score: t };
+        }
+      }
+      if (!best || best.score < FALLBACK_TOPIC_THRESHOLD) break;
+      const a = remaining[best.i];
+      const b = remaining[best.j];
+      remaining.splice(best.j, 1);
+      remaining.splice(best.i, 1);
+      await client.query(`UPDATE waiting_pool SET matched = true WHERE id IN ($1, $2)`, [a.id, b.id]);
+      const icebreaker = await generateIcebreaker(a.raw_text, b.raw_text);
+      const { rows } = await client.query(`INSERT INTO sessions (user_a_id, user_b_id, match_type, icebreaker) VALUES ($1, $2, 'cluster', $3) RETURNING *`, [a.user_id, b.user_id, icebreaker]);
+      results.push({ session: rows[0], userA: a.user_id, userB: b.user_id, userAUsername: a.username, userBUsername: b.username, userAText: a.raw_text, userBText: b.raw_text });
+    }
     await client.query("COMMIT"); return results;
   } catch (err) { await client.query("ROLLBACK"); throw err; } finally { client.release(); }
 }

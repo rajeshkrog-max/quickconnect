@@ -115,6 +115,22 @@ before 2026-08-22.
   emotion label next to a red warning box was a confusing, contradictory
   signal.
 
+- **Fallback matching was topic-blind, now fixed.** `sweepFallback()` used to
+  bucket everyone waiting purely by exact emotion label and pair within a
+  bucket — topic keywords were never even looked at in the fallback path.
+  Real case that exposed this: two users both naming "pizza" and
+  "chandrapur" (same city, same food) scored craving vs curiosity (0.3 in
+  `EMOTION_MATRIX`) and were never compared on topic at all, because they
+  landed in different emotion buckets and the fallback never cross-checks
+  between buckets. Replaced with greedy max-topic-overlap pairing (bar:
+  `FALLBACK_TOPIC_THRESHOLD = 0.3`, topic-only, not blended with
+  emotion/intent) — after this long a wait, sharing a real concrete
+  subject is a stronger, more human reason to connect two strangers than
+  matching mood labels exactly. `getClusterCounts`/`claimCluster` (the
+  manual "browse by mood" chip UI) intentionally left emotion-based — that's
+  a user-chosen exploration affordance, a different UX purpose than the
+  automatic, invisible fallback sweep.
+
 ## Next
 
 - **Election/political-derail moderation** — `backend/moderation.js`
