@@ -1484,6 +1484,21 @@ function enterRoom(
   myText,
   partnerText,
 ) {
+  // Must run first, unconditionally, regardless of which of the four call
+  // sites got us here. renderWaitingScreen() arms a 35s fallback timer
+  // (waitingTimeoutId) that force-renders "No exact match yet" if nothing
+  // happens in time - two of those four call sites (submitThought()'s
+  // direct-match branch and the "matched" socket listener) were entering
+  // a real, live chat WITHOUT cancelling that timer. The clock kept
+  // running from the original submit, not from "still waiting", so it
+  // could fire mid-conversation and silently force the screen back to
+  // "No exact match yet" while the socket stayed correctly joined to the
+  // real session - meaning a later sessionEnded alert would still land,
+  // just on top of the wrong screen. Putting the cancel here, as the
+  // first thing enterRoom() does, makes it structurally impossible for
+  // any current or future call site to skip it again.
+  clearWaitingTimers();
+
   currentRoomToken = roomToken;
   currentSessionId = sessionId;
   currentPartnerUsername = partnerUsername || null;
